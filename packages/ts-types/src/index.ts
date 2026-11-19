@@ -112,7 +112,7 @@ export type Box = IBox & {
   mainChain: Scalars['Boolean']['output'];
   settlementHeight: Scalars['Int']['output'];
   spentBy?: Maybe<Input>;
-  transaction: Transaction;
+  transaction?: Maybe<Transaction>;
   transactionId: Scalars['String']['output'];
   value: Scalars['String']['output'];
 };

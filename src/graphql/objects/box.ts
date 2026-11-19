@@ -7,8 +7,9 @@ import { orderBy } from "lodash";
 
 @ObjectType({ implements: IBox, simpleResolvers: true })
 export class Box extends IBox {
-  @Field(() => Transaction)
-  transaction!: Transaction;
+  // nullable: genesis boxes have no row in node_transactions
+  @Field(() => Transaction, { nullable: true })
+  transaction?: Transaction;
 
   @Field()
   headerId!: string;

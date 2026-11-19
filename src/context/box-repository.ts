@@ -5,6 +5,7 @@ import { removeUndefined } from "../utils";
 import { BaseRepository, RepositoryDataContext } from "./base-repository";
 import { FindManyParams } from "./repository-interface";
 import { isDefined } from "class-validator";
+import { GENESIS_HEADER_ID } from "../consts";
 
 type Registers = {
   R4?: string;
@@ -181,11 +182,15 @@ export class BoxRepository extends BaseRepository<BoxEntity> {
     const assets = options.include.assets
       ? await baseQuery
           .leftJoin(AssetEntity, "asset", "box.boxId = asset.boxId")
-          .innerJoin(
+          .leftJoin(
             HeaderEntity,
             "header",
             "asset.headerId = header.headerId and header.mainChain = true"
           )
+          // genesis box assets have no header row, keep them; orphaned blocks stay excluded
+          .andWhere("(header.headerId IS NOT NULL OR asset.headerId = :genesisHeaderId)", {
+            genesisHeaderId: GENESIS_HEADER_ID
+          })
           .leftJoin(TokenEntity, "token", "asset.tokenId = token.tokenId")
           .andWhere("asset.tokenId IS NOT NULL")
           .addGroupBy("asset.tokenId")

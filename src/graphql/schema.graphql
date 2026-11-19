@@ -87,7 +87,7 @@ type Box implements IBox {
   mainChain: Boolean!
   settlementHeight: Int!
   spentBy: Input
-  transaction: Transaction!
+  transaction: Transaction
   transactionId: String!
   value: String!
 }

@@ -18,7 +18,7 @@ import { initializeDataSource } from "./data-source";
 import { generateSchema } from "./graphql/schema";
 import { nodeService } from "./services";
 
-const { TS_NODE_DEV, MAX_QUERY_DEPTH } = process.env;
+const { TS_NODE_DEV, MAX_QUERY_DEPTH, PORT, HOST } = process.env;
 
 (async () => {
   const [dataSource, schema] = await Promise.all([initializeDataSource(), generateSchema()]);
@@ -57,7 +57,7 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
       )
     ]
   });
-  const { url } = await server.listen({ port: 3000 });
+  const { url } = await server.listen({ port: PORT ? parseInt(PORT, 10) : 3000, host: HOST });
   console.log(`🚀 Server ready at ${url}`);
 }
 

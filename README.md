@@ -31,6 +31,8 @@ REDIS_USER_PWD =          # optional: redis user password
 
 MAX_QUERY_DEPTH = 5       # optional: maximum query depth
 TX_ORDERING =             # Possible values: "inclusionHeight_timestamp", "timestamp", default: "timestamp",
+PORT = 3000               # optional: http listen port
+HOST =                    # optional: http listen host, default: all interfaces
 ```
 
 ### Compile and run for development

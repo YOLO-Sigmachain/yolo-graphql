@@ -52,7 +52,7 @@ export class BoxEntity extends BoxEntityBase {
   @OneToMany(() => BoxRegisterEntity, (register) => register.box)
   registers!: BoxRegisterEntity[];
 
-  @ManyToOne(() => TransactionEntity, (tx) => tx.inputs)
+  @ManyToOne(() => TransactionEntity, (tx) => tx.inputs, { nullable: true })
   @JoinColumn({ name: "tx_id" })
-  transaction!: TransactionEntity;
+  transaction?: TransactionEntity;
 }

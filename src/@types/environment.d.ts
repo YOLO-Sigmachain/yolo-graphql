@@ -18,6 +18,9 @@ declare global {
 
       MAX_QUERY_DEPTH?: string;
 
+      PORT?: string;
+      HOST?: string;
+
       TS_NODE_DEV: string;
 
       TX_ORDERING: "timestamp" | "inclusionHeight_timestamp";
