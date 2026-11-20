@@ -1,3 +1,20 @@
+# YOLO GraphQL server
+
+This is the YOLO SigmaChain fork of [ergo-graphql](https://github.com/nautls/ergo-graphql).
+
+- **Starts from:** upstream commit `6961174f81a49f243e34010a483c2100dffe7615`, tag `v0.5.5`.
+- **What changes:**
+  - Genesis boxes and their assets, which have no header or transaction row in the explorer database, are kept in query results and balances, and a box's `transaction` field can be null.
+  - The HTTP port and host are settings (`PORT`, `HOST`), with 3000 and all interfaces as the defaults.
+- **Compare with upstream:** Every change is in the commits after the starting commit above. GitHub's compare view against the upstream project shows them.
+- **Licence:** MIT, in the `LICENSE` file, which keeps upstream's copyright line.
+
+---
+
+## Upstream README
+
+Everything below is the README of ergo-graphql, kept as upstream wrote it. It describes the upstream project, not this fork.
+
 # ergo-graphql
 
 Ergo GraphQL server is on top of [Ergo Platform's explorer database schema](https://github.com/ergoplatform/explorer-backend/blob/master/modules/explorer-core/src/main/resources/db/V9__Schema.sql).
@@ -142,7 +159,6 @@ To get the transactions of Ergo Blockchain. The arguments of this query are:
 - `addresses`([String!]): To filter transactions that belong to a set of addresses.
 - `minHeight`(Int): To filter transactions occurring after a certain height.
 - `maxHeight`(Int): To filter transactions occurring before a certain height.
-
 
 ### DataInputs (Query)
 
