@@ -2,7 +2,6 @@ import "dotenv/config";
 import "reflect-metadata";
 
 import { ApolloServer } from "apollo-server";
-import { BaseRedisCache } from "apollo-server-cache-redis";
 import {
   ApolloServerPluginCacheControl,
   ApolloServerPluginLandingPageGraphQLPlayground
@@ -11,7 +10,7 @@ import responseCachePlugin from "apollo-server-plugin-response-cache";
 import { GraphQLSchema } from "graphql";
 import depthLimit from "graphql-depth-limit";
 import { blockWatcher } from "./block-watcher";
-import { redisClient } from "./caching";
+import { flushCache, OptionalRedisCache, redisClient } from "./caching";
 import { DEFAULT_MAX_QUERY_DEPTH, MAX_CACHE_AGE } from "./consts";
 import { DatabaseContext } from "./context/database-context";
 import { initializeDataSource } from "./data-source";
@@ -44,7 +43,7 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
         calculateHttpHeaders: true
       }),
       responseCachePlugin({
-        cache: new BaseRedisCache({ client: redisClient })
+        cache: new OptionalRedisCache({ client: redisClient })
       }),
       ApolloServerPluginLandingPageGraphQLPlayground()
     ],
@@ -65,7 +64,7 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
 }
 
 async function startBlockWatcher(dataContext: DatabaseContext) {
-  blockWatcher.start(dataContext.headers).onNewBlock(() => redisClient.flushdb());
+  blockWatcher.start(dataContext.headers).onNewBlock(() => flushCache());
 
   console.log("🚀 Block watcher started");
 }

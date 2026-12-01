@@ -1,4 +1,5 @@
 import { HeaderRepository } from "./context/header-repository";
+import { errorText } from "./utils";
 
 class BlockWatcher {
   private _repository!: HeaderRepository;
@@ -58,7 +59,7 @@ class BlockWatcher {
       })
       .catch((e) => {
         this._notify();
-        console.error(e);
+        console.error(`Block watcher: ${errorText(e)}`);
       });
   }
 }
