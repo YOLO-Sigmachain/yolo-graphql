@@ -14,6 +14,7 @@ import { flushCache, OptionalRedisCache, redisClient } from "./caching";
 import { DEFAULT_MAX_QUERY_DEPTH, MAX_CACHE_AGE } from "./consts";
 import { DatabaseContext } from "./context/database-context";
 import { initializeDataSource } from "./data-source";
+import { formatError } from "./graphql/format-error";
 import { generateSchema } from "./graphql/schema";
 import { nodeService } from "./services";
 
@@ -37,6 +38,7 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
     schema,
     introspection: true,
     context: { repository: dataContext },
+    formatError,
     plugins: [
       ApolloServerPluginCacheControl({
         defaultMaxAge: MAX_CACHE_AGE,
