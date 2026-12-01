@@ -6,6 +6,10 @@ This is the YOLO SigmaChain fork of [ergo-graphql](https://github.com/nautls/erg
 - **What changes:**
   - Genesis boxes and their assets, which have no header or transaction row in the explorer database, are kept in query results and balances, and a box's `transaction` field can be null.
   - The HTTP port and host are settings (`PORT`, `HOST`), with 3000 and all interfaces as the defaults.
+  - Request limits: at most 8 top-level fields and 300 fields in all per operation (`MAX_ROOT_FIELDS`, `MAX_FIELDS`), `skip` at most 100000 (`MAX_SKIP`), at most 20 header ids per query, a 1 MB request body, no batched requests and no stored (persisted) queries. A request waits at most 10 s for a database connection and a node request at most 10 s.
+  - Redis is optional: while it is away, requests are answered from the database without the cache.
+  - Error answers carry no internals: unexpected errors are answered with a generic message and logged in one line on the server.
+  - Start-up failures log one line and exit with a non-zero status.
 - **Compare with upstream:** Every change is in the commits after the starting commit above. GitHub's compare view against the upstream project shows them.
 - **Licence:** MIT, in the `LICENSE` file, which keeps upstream's copyright line.
 
@@ -50,6 +54,9 @@ MAX_QUERY_DEPTH = 5       # optional: maximum query depth
 TX_ORDERING =             # Possible values: "inclusionHeight_timestamp", "timestamp", default: "timestamp",
 PORT = 3000               # optional: http listen port
 HOST =                    # optional: http listen host, default: all interfaces
+MAX_ROOT_FIELDS = 8       # optional: maximum top-level fields in one operation, aliases counted
+MAX_FIELDS = 300          # optional: maximum fields in one operation, fragments expanded
+MAX_SKIP = 100000         # optional: maximum value of the skip argument
 ```
 
 ### Compile and run for development
