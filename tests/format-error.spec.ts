@@ -1,5 +1,11 @@
 import { ErgoAddress } from "@fleet-sdk/core";
-import { ApolloError, formatApolloErrors, UserInputError } from "apollo-server-core";
+import {
+  ApolloError,
+  formatApolloErrors,
+  SyntaxError as ApolloSyntaxError,
+  UserInputError,
+  ValidationError as ApolloValidationError
+} from "apollo-server-core";
 import { ValidationError } from "class-validator";
 import { GraphQLError } from "graphql";
 import { ArgumentValidationError } from "type-graphql";
@@ -7,7 +13,8 @@ import {
   BUSY_MESSAGE,
   formatError,
   INTERNAL_ERROR_MESSAGE,
-  isInternalError
+  isInternalError,
+  UNPARSABLE_MESSAGE
 } from "../src/graphql/format-error";
 
 // errors as Apollo hands them to formatError: located by graphql-js, then enriched
@@ -113,15 +120,70 @@ describe("formatError", () => {
     expect(logged).toEqual([]);
   });
 
-  it("keeps graphql-js errors that have no original error", () => {
-    const [depth] = formatApolloErrors(
-      [new GraphQLError("'' exceeds maximum operation depth of 5")],
-      { debug: true, formatter: formatError }
-    );
-    expect(depth).toEqual({
-      message: "'' exceeds maximum operation depth of 5",
+  it("hides errors that have no original error and logs them in one line", () => {
+    // as Apollo hands over an error thrown outside the resolvers
+    const thrown = new RangeError("Maximum call stack size exceeded");
+    const [overflow] = formatApolloErrors([thrown], { debug: true, formatter: formatError });
+    expect(overflow).toEqual({
+      message: INTERNAL_ERROR_MESSAGE,
       extensions: { code: "INTERNAL_SERVER_ERROR" }
     });
+
+    const bare = new GraphQLError("something inside went wrong");
+    const [other] = formatApolloErrors([bare], { formatter: formatError });
+    expect(other).toEqual({
+      message: INTERNAL_ERROR_MESSAGE,
+      extensions: { code: "INTERNAL_SERVER_ERROR" }
+    });
+
+    expect(logged).toEqual([
+      "Request failed at -: RangeError: Maximum call stack size exceeded",
+      "Request failed at -: GraphQLError: something inside went wrong"
+    ]);
+  });
+
+  it.each([
+    new Error("Operation batching disabled."),
+    new GraphQLError("Schema is not configured for subscriptions."),
+    new GraphQLError("Must provide operation name if query contains multiple operations."),
+    new GraphQLError("Must provide an operation."),
+    new GraphQLError('Unknown operation named "b".'),
+    new GraphQLError("Cannot return null for non-nullable field State.params.")
+  ])("keeps a message meant for the client that has no original error: %s", (error) => {
+    const [formatted] = formatApolloErrors([error], { debug: true, formatter: formatError });
+    expect(formatted).toEqual({
+      message: error.message,
+      extensions: { code: "INTERNAL_SERVER_ERROR" }
+    });
+    expect(logged).toEqual([]);
+  });
+
+  it("keeps validation errors, which carry their own code", () => {
+    const depth = new ApolloValidationError("'' exceeds maximum operation depth of 5");
+    const [formatted] = formatApolloErrors([depth], { debug: true, formatter: formatError });
+    expect(formatted).toEqual({
+      message: "'' exceeds maximum operation depth of 5",
+      extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+    });
+    expect(logged).toEqual([]);
+  });
+
+  it("answers a document the parser gave up on as a plain syntax error", () => {
+    // as Apollo hands over a stack overflow inside the parser
+    const overflow = new ApolloSyntaxError("Maximum call stack size exceeded");
+    const [formatted] = formatApolloErrors([overflow], { debug: true, formatter: formatError });
+    expect(formatted).toEqual({
+      message: UNPARSABLE_MESSAGE,
+      extensions: { code: "GRAPHQL_PARSE_FAILED" }
+    });
+
+    const syntax = new ApolloSyntaxError("Syntax Error: Expected Name, found <EOF>.");
+    const [kept] = formatApolloErrors([syntax], { debug: true, formatter: formatError });
+    expect(kept).toEqual({
+      message: "Syntax Error: Expected Name, found <EOF>.",
+      extensions: { code: "GRAPHQL_PARSE_FAILED" }
+    });
+    expect(logged).toEqual([]);
   });
 
   it("keeps graphql-js's non-null messages", () => {
