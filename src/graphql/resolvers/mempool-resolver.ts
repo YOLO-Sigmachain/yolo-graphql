@@ -13,7 +13,7 @@ import {
   Query,
   Resolver
 } from "type-graphql";
-import { nodeService } from "../../services";
+import { describeNodeError, nodeService } from "../../services";
 import { removeUndefined } from "../../utils";
 import { GraphQLContext } from "../context-type";
 import { SignedTransactionInput } from "../input-types";
@@ -229,7 +229,7 @@ export class MempoolResolver {
         }
       }
 
-      console.error(e);
+      console.error(describeNodeError(e));
       throw new GraphQLError("Unknown error");
     }
   }
@@ -246,7 +246,7 @@ export class MempoolResolver {
         }
       }
 
-      console.error(e);
+      console.error(describeNodeError(e));
       throw new GraphQLError("Unknown error");
     }
   }

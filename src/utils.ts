@@ -9,3 +9,19 @@ export function removeUndefined(value: Record<string, unknown>) {
 
   return result;
 }
+
+/** One short line describing an error, for logs: no stack, no attached objects. */
+export function errorText(error: unknown, maxLength = 200): string {
+  let text: string;
+  if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    const message = error.message.split("\n")[0];
+    text = typeof code === "string" && !message.includes(code) ? `${code} ${message}` : message;
+    text = text || error.name;
+  } else {
+    text = String(error);
+  }
+
+  return text.length > maxLength ? text.slice(0, maxLength) + "..." : text;
+}
+

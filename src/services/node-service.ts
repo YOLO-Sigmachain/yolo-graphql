@@ -1,5 +1,7 @@
-import axios from "axios";
+import axios, { AxiosError } from "axios";
+import { NODE_REQUEST_TIMEOUT_MS } from "../consts";
 import { SignedTransactionInput } from "../graphql/input-types";
+import { errorText } from "../utils";
 
 const HTTP_PREFIX_PATTERN = /^http(s?):\/\//;
 
@@ -20,16 +22,41 @@ class NodeService {
   }
 
   public checkTransaction(transaction: SignedTransactionInput) {
-    return axios.post(this._baseUrl + "/transactions/check", transaction);
+    return axios.post(this._baseUrl + "/transactions/check", transaction, {
+      timeout: NODE_REQUEST_TIMEOUT_MS
+    });
   }
 
   public submitTransaction(transaction: SignedTransactionInput) {
-    return axios.post(this._baseUrl + "/transactions", transaction);
+    return axios.post(this._baseUrl + "/transactions", transaction, {
+      timeout: NODE_REQUEST_TIMEOUT_MS
+    });
   }
 
   public getNodeInfo() {
-    return axios.get(this._baseUrl + "/info");
+    return axios.get(this._baseUrl + "/info", { timeout: NODE_REQUEST_TIMEOUT_MS });
   }
+}
+
+/**
+ * One short line for a failed node request: method, path, and the status or error code.
+ * Never the full URL, which can carry credentials, and never headers.
+ */
+export function describeNodeError(error: unknown): string {
+  if (!(error instanceof AxiosError)) {
+    return `Node request failed: ${errorText(error)}`;
+  }
+
+  const method = (error.config?.method ?? "?").toUpperCase();
+  let path = "?";
+  try {
+    path = new URL(error.config?.url ?? "").pathname;
+  } catch {
+    // keep "?"
+  }
+
+  const outcome = error.response ? `HTTP ${error.response.status}` : error.code ?? "no response";
+  return `Node request failed: ${method} ${path}: ${outcome}`;
 }
 
 export const nodeService = new NodeService();

@@ -2,7 +2,7 @@ import { Resolver, FieldResolver, Ctx, Query, Info, Root } from "type-graphql";
 import { GraphQLError, GraphQLResolveInfo } from "graphql";
 import { State } from "../objects";
 import { GraphQLContext } from "../context-type";
-import { nodeService } from "../../services";
+import { describeNodeError, nodeService } from "../../services";
 import { AxiosError } from "axios";
 import { isFieldSelected } from "./utils";
 
@@ -32,7 +32,7 @@ export class StateResolver {
           }
         }
 
-        console.error(e);
+        console.error(describeNodeError(e));
         throw new GraphQLError("Unknown error");
       }
     }
