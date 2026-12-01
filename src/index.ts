@@ -16,6 +16,7 @@ import {
   DEFAULT_MAX_QUERY_DEPTH,
   DEFAULT_MAX_QUERY_LENGTH,
   DEFAULT_MAX_ROOT_FIELDS,
+  DEFAULT_MAX_VALIDATION_ERRORS,
   MAX_CACHE_AGE
 } from "./consts";
 import { DatabaseContext } from "./context/database-context";
@@ -66,7 +67,8 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
       queryLimits(
         positiveIntSetting("MAX_ROOT_FIELDS", DEFAULT_MAX_ROOT_FIELDS),
         positiveIntSetting("MAX_FIELDS", DEFAULT_MAX_FIELDS),
-        positiveIntSetting("MAX_NODES", DEFAULT_MAX_NODES)
+        positiveIntSetting("MAX_NODES", DEFAULT_MAX_NODES),
+        positiveIntSetting("MAX_VALIDATION_ERRORS", DEFAULT_MAX_VALIDATION_ERRORS)
       ),
       depthLimit(
         MAX_QUERY_DEPTH ? parseInt(MAX_QUERY_DEPTH, 10) : DEFAULT_MAX_QUERY_DEPTH,

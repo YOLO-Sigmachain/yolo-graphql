@@ -419,6 +419,68 @@ describe("queryLimits", () => {
     );
   });
 
+  it("passes errors up to the limit through and stops validation at one more", () => {
+    const unknownFields = (n: number) =>
+      parse(`{ ${Array.from({ length: n }, (_, i) => `u${i}`).join(" ")} }`);
+    const rules = [...specifiedRules, queryLimits(100, 300)];
+
+    const atLimit = validate(schema, unknownFields(50), rules);
+    expect(atLimit).toHaveLength(50);
+    expect(atLimit).toEqual(validate(schema, unknownFields(50), specifiedRules));
+
+    expect(refusalOf(() => validate(schema, unknownFields(51), rules))).toEqual({
+      status: 400,
+      body: {
+        errors: [
+          {
+            message: "Too many validation errors.",
+            extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+          }
+        ]
+      }
+    });
+
+    const two = [...specifiedRules, queryLimits(100, 300, 1000, 2)];
+    expect(validate(schema, unknownFields(2), two)).toHaveLength(2);
+    expect(refusalOf(() => validate(schema, unknownFields(3), two)).status).toBe(400);
+  });
+
+  it("stops at the limit wherever the rule is listed, the errors of later rules included", () => {
+    const first = [queryLimits(100, 300, 1000, 2), ...specifiedRules];
+    expect(validate(schema, parse("{ u0 u1 }"), first)).toHaveLength(2);
+    expect(refusalOf(() => validate(schema, parse("{ u0 u1 u2 }"), first)).status).toBe(400);
+  });
+
+  it("leaves the answer for a document with a few errors exactly as it was", () => {
+    const document = parse("query($v: Int) { c b(y: 1) a { d } }");
+    const limited = validate(schema, document, [...specifiedRules, queryLimits(8, 300)]);
+    const plain = validate(schema, document, specifiedRules);
+
+    expect(plain.map((e) => e.message)).toEqual([
+      'Cannot query field "c" on type "Query". Did you mean "a" or "b"?',
+      'Unknown argument "y" on field "Query.b". Did you mean "x"?',
+      'Field "a" must not have a selection since type "Int" has no subfields.',
+      'Variable "$v" is never used.'
+    ]);
+    expect(limited).toEqual(plain);
+    expect(JSON.stringify(limited)).toBe(JSON.stringify(plain));
+  });
+
+  it("refuses 299 fields that conflict pair by pair without building an error for each", () => {
+    const wide = buildSchema(
+      "type Query { o: O } type O { f0: Int f1: Int f2: Int f3: Int f4: Int f5: Int f6: Int }"
+    );
+    const fields = Array.from({ length: 299 }, (_, i) => `a: f${i % 7}`).join(" ");
+    const document = parse("\n".repeat(10000) + `{ o { ${fields} } }`);
+
+    const started = Date.now();
+    const refusal = refusalOf(() =>
+      validate(wide, document, [...specifiedRules, queryLimits(8, 300)])
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(refusal.body.errors[0].message).toBe("Too many validation errors.");
+  });
+
   it("stops validation with a 400 answer on deeply nested introspection lists", () => {
     const rules = [...specifiedRules, queryLimits(2, 300)];
     expect(refusalOf(() => validate(schema, parse(nestedLists(40)), rules))).toEqual({

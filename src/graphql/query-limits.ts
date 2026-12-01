@@ -8,7 +8,7 @@ import {
   ValidationRule,
   visit
 } from "graphql";
-import { DEFAULT_MAX_NODES } from "../consts";
+import { DEFAULT_MAX_NODES, DEFAULT_MAX_VALIDATION_ERRORS } from "../consts";
 
 /** Selection sets and fragment spreads nested deeper than this count as too large. */
 const MAX_NESTING = 64;
@@ -334,11 +334,19 @@ function refusal(message: string): HttpQueryError {
  *   spreads.
  * - The introspection limit bounds the size of the answer to an introspection query, which
  *   neither the field limits nor graphql-depth-limit (it skips introspection fields) do.
+ *
+ * The rule also stops validation, with the same 400 answer, once the other rules have
+ * reported more than `maxErrors` errors: a few hundred fields that conflict pair by pair are
+ * tens of thousands of errors. All the rules of one validation share one context and report
+ * through it, so its `reportError` is wrapped here; every rule is created before the first
+ * one visits the document, so this works wherever the rule is listed. Up to `maxErrors`
+ * errors are answered as they always were.
  */
 export function queryLimits(
   maxRootFields: number,
   maxTotalFields: number,
-  maxNodes = DEFAULT_MAX_NODES
+  maxNodes = DEFAULT_MAX_NODES,
+  maxErrors = DEFAULT_MAX_VALIDATION_ERRORS
 ): ValidationRule {
   return (context) => {
     const problem = checkQueryLimits(
@@ -350,6 +358,17 @@ export function queryLimits(
     if (problem) {
       throw refusal(problem);
     }
+
+    const reportError = context.reportError;
+    let reported = 0;
+    context.reportError = (error) => {
+      reported += 1;
+      if (reported > maxErrors) {
+        throw refusal("Too many validation errors.");
+      }
+
+      return reportError.call(context, error);
+    };
 
     return {};
   };
