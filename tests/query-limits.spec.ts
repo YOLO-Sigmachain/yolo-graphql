@@ -137,6 +137,24 @@ describe("FieldCounter", () => {
     expect(counts(query, 301).total).toBe(301);
   });
 
+  it("counts the fields that carry an alias, with fragments expanded", () => {
+    const aliased = (query: string) => {
+      const document = parse(query);
+      const operation = document.definitions.find(
+        (d) => d.kind === Kind.OPERATION_DEFINITION
+      ) as OperationDefinitionNode;
+      return new FieldCounter(document, CAP).aliased(operation.selectionSet);
+    };
+
+    expect(aliased("{ a b { c d } }")).toBe(0);
+    expect(aliased("{ x: a b { y: c z: c d } ... on Q { w: e } }")).toBe(4);
+    // an alias equal to the field name changes nothing in the answer
+    expect(aliased("{ a: a b: b }")).toBe(0);
+    // two aliases in F, spread three times, and one in the operation
+    expect(aliased("{ p { ...F } q { ...F ...F } r: s } fragment F on X { x: a y: b c }")).toBe(7);
+    expect(aliased("{ " + "a { ".repeat(70) + "x: b" + " }".repeat(70) + " }")).toBe(CAP);
+  });
+
   it("reports fragment cycles and unknown fragments without looping", () => {
     expect(counts("{ ...A } fragment A on Query { a ...B } fragment B on Query { ...A }").problem).toBe(
       'Cannot spread fragment "A" within itself.'
@@ -475,6 +493,82 @@ describe("checkQueryLimits", () => {
     );
   });
 
+  it("allows exactly the limit of aliases and refuses one more", () => {
+    const aliased = (n: number) =>
+      parse(`{ a { ${Array.from({ length: n }, (_, i) => `x${i}: b`).join(" ")} } }`);
+    expect(checkQueryLimits(aliased(30), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(aliased(31), 8, 300)).toBe("The operation uses more than 30 aliases.");
+
+    expect(checkQueryLimits(aliased(5), 8, 300, 1000, 8000, 5)).toBeUndefined();
+    expect(checkQueryLimits(aliased(6), 8, 300, 1000, 8000, 5)).toBe(
+      "The operation uses more than 5 aliases."
+    );
+    // a limit above the field limit still counts past it
+    expect(checkQueryLimits(aliased(290), 8, 300, 1000, 8000, 400)).toBeUndefined();
+  });
+
+  it("counts aliases with fragments expanded, for every operation", () => {
+    // each spread of F brings 8 aliases
+    const fragment = "fragment F on X { a: f b: f c: f d: f e: f g: f h: f i: f }";
+    const spreads = (n: number) => Array.from({ length: n }, (_, i) => `p${i} { ...F }`).join(" ");
+    expect(checkQueryLimits(parse(`{ o { ${spreads(3)} } } ${fragment}`), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(parse(`{ o { ${spreads(4)} } } ${fragment}`), 8, 300)).toBe(
+      "The operation uses more than 30 aliases."
+    );
+    expect(
+      checkQueryLimits(parse(`query q { o } query r { o { ${spreads(4)} } } ${fragment}`), 8, 300)
+    ).toBe("The operation uses more than 30 aliases.");
+  });
+
+  it("allows the standard introspection query and the wallet's largest query: no aliases", () => {
+    expect(checkQueryLimits(parse(getIntrospectionQuery()), 8, 300, 1000, 8000, 1)).toBeUndefined();
+    expect(checkQueryLimits(parse(WALLET_CONF_TX_QUERY), 8, 300, 1000, 8000, 1)).toBeUndefined();
+  });
+
+  it("refuses a fragment that no operation uses, however little it holds", () => {
+    expect(checkQueryLimits(parse("{ a } fragment F on Query { b }"), 8, 300)).toBe(
+      'Fragment "F" is never used.'
+    );
+    // used only by another unused fragment
+    const fragments = "fragment F on Query { ...G } fragment G on Query { b }";
+    expect(checkQueryLimits(parse(`{ a } ${fragments}`), 8, 300)).toBe(
+      'Fragment "F" is never used.'
+    );
+    expect(checkQueryLimits(parse(`{ ...F } ${fragments}`), 8, 300)).toBeUndefined();
+  });
+
+  it("refuses fragment cycles, whether an operation reaches them or not", () => {
+    const cycle = "fragment A on Query { ...B } fragment B on Query { ...A }";
+    expect(checkQueryLimits(parse(`{ a } fragment U on Query { a ...A } ${cycle}`), 8, 300)).toBe(
+      'Fragment "U" is never used.'
+    );
+    expect(checkQueryLimits(parse(`{ a } ${cycle}`), 8, 300)).toBe('Fragment "A" is never used.');
+    expect(checkQueryLimits(parse(`{ a ...A } ${cycle}`), 8, 300)).toBe(
+      'Cannot spread fragment "A" within itself.'
+    );
+    expect(checkQueryLimits(parse(`{ a { ...A } } ${cycle}`), 8, 300)).toBe(
+      'Cannot spread fragment "A" within itself.'
+    );
+  });
+
+  it("refuses a lattice of unused fragments without walking its paths", () => {
+    // 40 levels of two fragments, each spreading both of the next level: 2^40 paths
+    const levels = 40;
+    const parts = ["{ a }"];
+    for (let i = 0; i < levels; i++) {
+      for (const name of ["A", "B"]) {
+        parts.push(`fragment ${name}${i} on Query { ...A${i + 1} ...B${i + 1} }`);
+      }
+    }
+    parts.push(`fragment A${levels} on Query { a } fragment B${levels} on Query { a }`);
+
+    const started = Date.now();
+    expect(checkQueryLimits(parse(parts.join("\n")), 8, 300)).toMatch(
+      /^Fragment "[AB]0" is never used\.$/
+    );
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it("refuses deeply nested introspection lists, allows the standard introspection query", () => {
     expect(checkQueryLimits(parse(nestedLists(40)), 8, 300)).toBe(
       "Maximum introspection depth exceeded"
@@ -595,8 +689,8 @@ describe("queryLimits", () => {
     const fields = Array.from({ length: 299 }, (_, i) => `a: f${i % 7}`).join(" ");
     const document = parse("\n".repeat(10000) + `{ o { ${fields} } }`);
 
-    // with the limit on same-name pairs out of the way, to reach the other rules
-    const rules = [...specifiedRules, queryLimits(8, 300, 1000, 50, 1e9)];
+    // with the limits on same-name pairs and aliases out of the way, to reach the other rules
+    const rules = [...specifiedRules, queryLimits(8, 300, 1000, 50, 1e9, 1e9)];
     const started = Date.now();
     const refusal = refusalOf(() => validate(wide, document, rules));
     expect(Date.now() - started).toBeLessThan(1000);
@@ -606,6 +700,26 @@ describe("queryLimits", () => {
       refusalOf(() => validate(wide, document, [...specifiedRules, queryLimits(8, 300)])).body
         .errors[0].message
     ).toBe("The operation has more than 8000 pairs of fields with the same response name.");
+  });
+
+  it("stops validation with a 400 answer on too many aliases or an unused fragment", () => {
+    const rules = [...specifiedRules, queryLimits(40, 300)];
+    const aliased = Array.from({ length: 31 }, (_, i) => `x${i}: a`).join(" ");
+    expect(refusalOf(() => validate(schema, parse(`{ ${aliased} }`), rules))).toEqual({
+      status: 400,
+      body: {
+        errors: [
+          {
+            message: "The operation uses more than 30 aliases.",
+            extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+          }
+        ]
+      }
+    });
+    expect(
+      refusalOf(() => validate(schema, parse("{ a } fragment F on Query { a }"), rules)).body
+        .errors[0].message
+    ).toBe('Fragment "F" is never used.');
   });
 
   it("stops validation with a 400 answer on deeply nested introspection lists", () => {

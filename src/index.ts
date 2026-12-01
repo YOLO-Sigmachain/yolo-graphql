@@ -11,6 +11,7 @@ import depthLimit from "graphql-depth-limit";
 import { blockWatcher } from "./block-watcher";
 import { flushCache, OptionalRedisCache, redisClient } from "./caching";
 import {
+  DEFAULT_MAX_ALIASES,
   DEFAULT_MAX_FIELDS,
   DEFAULT_MAX_NODES,
   DEFAULT_MAX_QUERY_DEPTH,
@@ -74,7 +75,8 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
         positiveIntSetting("MAX_FIELDS", DEFAULT_MAX_FIELDS),
         positiveIntSetting("MAX_NODES", DEFAULT_MAX_NODES),
         positiveIntSetting("MAX_VALIDATION_ERRORS", DEFAULT_MAX_VALIDATION_ERRORS),
-        positiveIntSetting("MAX_SAME_NAME_PAIRS", DEFAULT_MAX_SAME_NAME_PAIRS)
+        positiveIntSetting("MAX_SAME_NAME_PAIRS", DEFAULT_MAX_SAME_NAME_PAIRS),
+        positiveIntSetting("MAX_ALIASES", DEFAULT_MAX_ALIASES)
       ),
       depthLimit(
         MAX_QUERY_DEPTH ? parseInt(MAX_QUERY_DEPTH, 10) : DEFAULT_MAX_QUERY_DEPTH,

@@ -11,6 +11,7 @@ export const DEFAULT_MAX_NODES = 1000;
 export const DEFAULT_MAX_VALIDATION_ERRORS = 50;
 export const DEFAULT_MAX_QUERY_LINES = 200;
 export const DEFAULT_MAX_SAME_NAME_PAIRS = 8000;
+export const DEFAULT_MAX_ALIASES = 30;
 export const DEFAULT_MAX_QUERY_LENGTH = 16384;
 export const GENESIS_HEADER_ID = "0".repeat(64);
 export const MINER_FEE_ERGO_TREE =

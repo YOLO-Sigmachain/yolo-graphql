@@ -24,6 +24,7 @@ declare global {
       MAX_VALIDATION_ERRORS?: string;
       MAX_QUERY_LINES?: string;
       MAX_SAME_NAME_PAIRS?: string;
+      MAX_ALIASES?: string;
       MAX_SKIP?: string;
 
       PORT?: string;

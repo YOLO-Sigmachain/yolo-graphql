@@ -1,6 +1,7 @@
 import { HttpQueryError, PluginDefinition } from "apollo-server-core";
 import {
   BREAK,
+  DefinitionNode,
   DocumentNode,
   FragmentDefinitionNode,
   Kind,
@@ -9,6 +10,7 @@ import {
   visit
 } from "graphql";
 import {
+  DEFAULT_MAX_ALIASES,
   DEFAULT_MAX_NODES,
   DEFAULT_MAX_QUERY_LINES,
   DEFAULT_MAX_SAME_NAME_PAIRS,
@@ -27,7 +29,8 @@ export const MAX_INTROSPECTION_LISTS_DEPTH = 3;
 /**
  * Counts the fields an operation selects. `root` counts the top-level fields (aliases count
  * separately, fragments at the top level are counted through); `total` counts every field
- * with each fragment spread expanded, so a fragment used 100 times counts 100 times.
+ * with each fragment spread expanded, so a fragment used 100 times counts 100 times;
+ * `aliased` counts, expanded in the same way, the fields that carry an alias.
  *
  * Each fragment is counted once and the result reused, so the work is linear in the size of
  * the document however the spreads are nested. Counts stop at `cap`, and nesting deeper than
@@ -40,6 +43,7 @@ export class FieldCounter {
   private readonly _fragments = new Map<string, FragmentDefinitionNode>();
   private readonly _root = new Map<string, number>();
   private readonly _total = new Map<string, number>();
+  private readonly _aliased = new Map<string, number>();
   private readonly _visiting = new Set<string>();
 
   constructor(document: DocumentNode, private readonly _cap: number) {
@@ -92,6 +96,38 @@ export class FieldCounter {
       } else {
         count += this._fragment("total", selection.name.value, this._total, (fragment) =>
           this.total(fragment.selectionSet, depth + 1)
+        );
+      }
+
+      if (count >= this._cap) {
+        return this._cap;
+      }
+    }
+
+    return count;
+  }
+
+  /** The fields answered under an alias that differs from their name, fragments expanded. */
+  public aliased(selectionSet: SelectionSetNode, depth = 0): number {
+    if (depth > MAX_NESTING) {
+      return this._cap;
+    }
+
+    let count = 0;
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.FIELD) {
+        if (selection.alias && selection.alias.value !== selection.name.value) {
+          count += 1;
+        }
+
+        if (selection.selectionSet) {
+          count += this.aliased(selection.selectionSet, depth + 1);
+        }
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        count += this.aliased(selection.selectionSet, depth + 1);
+      } else {
+        count += this._fragment("aliased", selection.name.value, this._aliased, (fragment) =>
+          this.aliased(fragment.selectionSet, depth + 1)
         );
       }
 
@@ -321,6 +357,48 @@ export function introspectionTooDeep(document: DocumentNode): boolean {
 }
 
 /**
+ * The name of a fragment that no operation reaches through its spreads, or undefined.
+ * graphql-js checks the selections of every fragment in the document, used or not, while the
+ * limits here follow what the operations spread; a fragment left over would escape them.
+ * Such a document fails validation in any case.
+ */
+export function unusedFragment(document: DocumentNode): string | undefined {
+  const fragments = new Map<string, FragmentDefinitionNode>();
+  const pending: string[] = [];
+  const spreadsOf = (definition: DefinitionNode) =>
+    visit(definition, {
+      FragmentSpread(node) {
+        pending.push(node.name.value);
+      }
+    });
+
+  for (const definition of document.definitions) {
+    if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+      fragments.set(definition.name.value, definition);
+    } else if (definition.kind === Kind.OPERATION_DEFINITION) {
+      spreadsOf(definition);
+    }
+  }
+
+  const used = new Set<string>();
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    const fragment = fragments.get(name);
+    if (fragment && !used.has(name)) {
+      used.add(name);
+      spreadsOf(fragment);
+    }
+  }
+
+  for (const name of fragments.keys()) {
+    if (!used.has(name)) {
+      return name;
+    }
+  }
+
+  return undefined;
+}
+
+/**
  * Counts every syntax node in the document: fields, names, arguments, values, directives,
  * variables and so on. Stops one past `cap`, so a huge document is not walked to its end.
  */
@@ -354,22 +432,23 @@ export function countDocumentFields(document: DocumentNode, cap: number): number
  * syntax nodes in the whole document, more than `maxRootFields` top-level fields in an
  * operation, more than `maxTotalFields` fields in an operation with fragments expanded, more
  * than `maxTotalFields` fields written in the whole document, more than `maxSameNamePairs`
- * pairs of fields with the same response name in an operation with fragments expanded, or
- * introspection lists nested too deeply. Fragment cycles and unknown fragments are reported
- * too.
+ * pairs of fields with the same response name or more than `maxAliases` aliased fields in an
+ * operation with fragments expanded, or introspection lists nested too deeply. Fragment
+ * cycles, unknown fragments and fragments that no operation uses are reported too.
  */
 export function checkQueryLimits(
   document: DocumentNode,
   maxRootFields: number,
   maxTotalFields: number,
   maxNodes = DEFAULT_MAX_NODES,
-  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS
+  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS,
+  maxAliases = DEFAULT_MAX_ALIASES
 ): string | undefined {
   if (countDocumentNodes(document, maxNodes) > maxNodes) {
     return `The document has more than ${maxNodes} syntax nodes.`;
   }
 
-  const cap = Math.max(maxRootFields, maxTotalFields) + 1;
+  const cap = Math.max(maxRootFields, maxTotalFields, maxAliases) + 1;
   if (countDocumentFields(document, cap) > maxTotalFields) {
     return `The document selects more than ${maxTotalFields} fields.`;
   }
@@ -399,6 +478,15 @@ export function checkQueryLimits(
         "with the same response name."
       );
     }
+
+    if (counter.aliased(definition.selectionSet) > maxAliases) {
+      return `The operation uses more than ${maxAliases} aliases.`;
+    }
+  }
+
+  const unused = unusedFragment(document);
+  if (unused !== undefined) {
+    return `Fragment "${unused}" is never used.`;
   }
 
   if (introspectionTooDeep(document)) {
@@ -435,6 +523,10 @@ function refusal(message: string): HttpQueryError {
  * - The limit on pairs of fields with the same response name bounds the errors of the
  *   overlapping-fields check: one such error names every conflicting pair of subfields below
  *   two conflicting fields, tens of thousands of them within the field limits.
+ * - The alias limit bounds the size of the answer: a field selected once is answered once
+ *   for each row, a field selected under 290 aliases 290 times.
+ * - A fragment that no operation uses is refused because graphql-js checks the selections of
+ *   every fragment in the document, while the limits above follow what the operations spread.
  * - The introspection limit bounds the size of the answer to an introspection query, which
  *   neither the field limits nor graphql-depth-limit (it skips introspection fields) do.
  *
@@ -450,7 +542,8 @@ export function queryLimits(
   maxTotalFields: number,
   maxNodes = DEFAULT_MAX_NODES,
   maxErrors = DEFAULT_MAX_VALIDATION_ERRORS,
-  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS
+  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS,
+  maxAliases = DEFAULT_MAX_ALIASES
 ): ValidationRule {
   return (context) => {
     const problem = checkQueryLimits(
@@ -458,7 +551,8 @@ export function queryLimits(
       maxRootFields,
       maxTotalFields,
       maxNodes,
-      maxSameNamePairs
+      maxSameNamePairs,
+      maxAliases
     );
     if (problem) {
       throw refusal(problem);
