@@ -32,6 +32,9 @@ const { TS_NODE_DEV, MAX_QUERY_DEPTH, PORT, HOST } = process.env;
 async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) {
   const server = new ApolloServer({
     csrfPrevention: true,
+    persistedQueries: false,
+    cache: "bounded",
+    allowBatchedHttpRequests: false,
     schema,
     introspection: true,
     context: { repository: dataContext },
