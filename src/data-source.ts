@@ -15,7 +15,9 @@ export const appDataSource = new DataSource({
   logging: TS_NODE_DEV === "true",
   synchronize: false,
   entities,
-  subscribers: []
+  subscribers: [],
+  // a request waiting for a free connection fails after 10 s instead of waiting for ever
+  extra: { max: 10, connectionTimeoutMillis: 10000 }
 });
 
 function getSslParam(): boolean | undefined {

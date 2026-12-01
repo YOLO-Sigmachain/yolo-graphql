@@ -17,6 +17,9 @@ declare global {
       REDIS_USER_PWD?: string;
 
       MAX_QUERY_DEPTH?: string;
+      MAX_ROOT_FIELDS?: string;
+      MAX_FIELDS?: string;
+      MAX_SKIP?: string;
 
       PORT?: string;
       HOST?: string;

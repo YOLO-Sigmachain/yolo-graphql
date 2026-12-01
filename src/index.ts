@@ -10,14 +10,20 @@ import { GraphQLSchema } from "graphql";
 import depthLimit from "graphql-depth-limit";
 import { blockWatcher } from "./block-watcher";
 import { flushCache, OptionalRedisCache, redisClient } from "./caching";
-import { DEFAULT_MAX_QUERY_DEPTH, MAX_CACHE_AGE } from "./consts";
+import {
+  DEFAULT_MAX_FIELDS,
+  DEFAULT_MAX_QUERY_DEPTH,
+  DEFAULT_MAX_ROOT_FIELDS,
+  MAX_CACHE_AGE
+} from "./consts";
 import { DatabaseContext } from "./context/database-context";
 import { initializeDataSource } from "./data-source";
 import { formatError } from "./graphql/format-error";
+import { queryLimits } from "./graphql/query-limits";
 import { generateSchema } from "./graphql/schema";
 import { LimitedApolloServer } from "./limited-server";
 import { nodeService } from "./services";
-import { errorText } from "./utils";
+import { errorText, positiveIntSetting } from "./utils";
 
 const { TS_NODE_DEV, MAX_QUERY_DEPTH, PORT, HOST } = process.env;
 
@@ -54,6 +60,10 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
       ApolloServerPluginLandingPageGraphQLPlayground()
     ],
     validationRules: [
+      queryLimits(
+        positiveIntSetting("MAX_ROOT_FIELDS", DEFAULT_MAX_ROOT_FIELDS),
+        positiveIntSetting("MAX_FIELDS", DEFAULT_MAX_FIELDS)
+      ),
       depthLimit(
         MAX_QUERY_DEPTH ? parseInt(MAX_QUERY_DEPTH, 10) : DEFAULT_MAX_QUERY_DEPTH,
         undefined,

@@ -4,6 +4,7 @@ import { Header } from "../objects";
 import { removeUndefined } from "../../utils";
 import { GraphQLContext } from "../context-type";
 import { PaginationArguments } from "./pagination-arguments";
+import { ArrayMaxSize } from "class-validator";
 
 @ArgsType()
 class BlockHeadersQueryArgs extends PaginationArguments {
@@ -12,6 +13,7 @@ class BlockHeadersQueryArgs extends PaginationArguments {
   headerId?: string;
 
   @Field(() => [String], { nullable: true })
+  @ArrayMaxSize(20)
   headerIds?: string[];
 
   @Field(() => String, { nullable: true })
