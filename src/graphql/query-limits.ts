@@ -8,7 +8,12 @@ import {
   ValidationRule,
   visit
 } from "graphql";
-import { DEFAULT_MAX_NODES, DEFAULT_MAX_VALIDATION_ERRORS } from "../consts";
+import {
+  DEFAULT_MAX_NODES,
+  DEFAULT_MAX_QUERY_LINES,
+  DEFAULT_MAX_SAME_NAME_PAIRS,
+  DEFAULT_MAX_VALIDATION_ERRORS
+} from "../consts";
 
 /** Selection sets and fragment spreads nested deeper than this count as too large. */
 const MAX_NESTING = 64;
@@ -126,6 +131,90 @@ export class FieldCounter {
     this._visiting.delete(key);
     memo.set(name, result);
     return result;
+  }
+}
+
+/**
+ * Counts, for a selection set with its fragment spreads expanded, the pairs of fields that
+ * answer under the same response name (the alias, or else the field name), anywhere in it:
+ * a name carried by n fields is n(n-1)/2 pairs. graphql-js's overlapping-fields check
+ * compares such pairs, and when two same-named parents conflict it puts every conflicting
+ * pair of their subfields into one error, so the number of pairs bounds both its work and
+ * the size of its errors.
+ *
+ * Each fragment is counted once and the result reused. A fragment spread within itself or an
+ * unknown fragment adds nothing, and nesting deeper than MAX_NESTING counts as past any limit.
+ */
+export class SameNamePairs {
+  private readonly _fragments = new Map<string, FragmentDefinitionNode>();
+  private readonly _known = new Map<string, Map<string, number>>();
+  private readonly _visiting = new Set<string>();
+  private _tooDeep = false;
+
+  constructor(document: DocumentNode) {
+    for (const definition of document.definitions) {
+      if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+        this._fragments.set(definition.name.value, definition);
+      }
+    }
+  }
+
+  public count(selectionSet: SelectionSetNode): number {
+    this._tooDeep = false;
+    const names = new Map<string, number>();
+    this._add(selectionSet, names, 0);
+    if (this._tooDeep) {
+      return Infinity;
+    }
+
+    let pairs = 0;
+    for (const fields of names.values()) {
+      pairs += (fields * (fields - 1)) / 2;
+    }
+
+    return pairs;
+  }
+
+  private _add(selectionSet: SelectionSetNode, names: Map<string, number>, depth: number): void {
+    if (depth > MAX_NESTING) {
+      this._tooDeep = true;
+      return;
+    }
+
+    for (const selection of selectionSet.selections) {
+      if (selection.kind === Kind.FIELD) {
+        const name = (selection.alias ?? selection.name).value;
+        names.set(name, (names.get(name) ?? 0) + 1);
+        if (selection.selectionSet) {
+          this._add(selection.selectionSet, names, depth + 1);
+        }
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        this._add(selection.selectionSet, names, depth + 1);
+      } else {
+        for (const [name, fields] of this._fragment(selection.name.value, depth + 1)) {
+          names.set(name, (names.get(name) ?? 0) + fields);
+        }
+      }
+    }
+  }
+
+  private _fragment(name: string, depth: number): Map<string, number> {
+    const known = this._known.get(name);
+    if (known) {
+      return known;
+    }
+
+    const names = new Map<string, number>();
+    const fragment = this._fragments.get(name);
+    if (!fragment || this._visiting.has(name)) {
+      return names;
+    }
+
+    this._visiting.add(name);
+    this._add(fragment.selectionSet, names, depth);
+    this._visiting.delete(name);
+    this._known.set(name, names);
+    return names;
   }
 }
 
@@ -264,14 +353,17 @@ export function countDocumentFields(document: DocumentNode, cap: number): number
  * Why the document breaks the limits, or undefined when it keeps them: more than `maxNodes`
  * syntax nodes in the whole document, more than `maxRootFields` top-level fields in an
  * operation, more than `maxTotalFields` fields in an operation with fragments expanded, more
- * than `maxTotalFields` fields written in the whole document, or introspection lists nested
- * too deeply. Fragment cycles and unknown fragments are reported too.
+ * than `maxTotalFields` fields written in the whole document, more than `maxSameNamePairs`
+ * pairs of fields with the same response name in an operation with fragments expanded, or
+ * introspection lists nested too deeply. Fragment cycles and unknown fragments are reported
+ * too.
  */
 export function checkQueryLimits(
   document: DocumentNode,
   maxRootFields: number,
   maxTotalFields: number,
-  maxNodes = DEFAULT_MAX_NODES
+  maxNodes = DEFAULT_MAX_NODES,
+  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS
 ): string | undefined {
   if (countDocumentNodes(document, maxNodes) > maxNodes) {
     return `The document has more than ${maxNodes} syntax nodes.`;
@@ -283,6 +375,7 @@ export function checkQueryLimits(
   }
 
   const counter = new FieldCounter(document, cap);
+  const sameNames = new SameNamePairs(document);
   for (const definition of document.definitions) {
     if (definition.kind !== Kind.OPERATION_DEFINITION) {
       continue;
@@ -298,6 +391,13 @@ export function checkQueryLimits(
 
     if (counter.problem) {
       return counter.problem;
+    }
+
+    if (sameNames.count(definition.selectionSet) > maxSameNamePairs) {
+      return (
+        `The operation has more than ${maxSameNamePairs} pairs of fields ` +
+        "with the same response name."
+      );
     }
   }
 
@@ -332,6 +432,9 @@ function refusal(message: string): HttpQueryError {
  * - The field limits bound the work of execution, the number of field pairs graphql-js's
  *   overlapping-fields check compares, and graphql-depth-limit's work on nested fragment
  *   spreads.
+ * - The limit on pairs of fields with the same response name bounds the errors of the
+ *   overlapping-fields check: one such error names every conflicting pair of subfields below
+ *   two conflicting fields, tens of thousands of them within the field limits.
  * - The introspection limit bounds the size of the answer to an introspection query, which
  *   neither the field limits nor graphql-depth-limit (it skips introspection fields) do.
  *
@@ -346,14 +449,16 @@ export function queryLimits(
   maxRootFields: number,
   maxTotalFields: number,
   maxNodes = DEFAULT_MAX_NODES,
-  maxErrors = DEFAULT_MAX_VALIDATION_ERRORS
+  maxErrors = DEFAULT_MAX_VALIDATION_ERRORS,
+  maxSameNamePairs = DEFAULT_MAX_SAME_NAME_PAIRS
 ): ValidationRule {
   return (context) => {
     const problem = checkQueryLimits(
       context.getDocument(),
       maxRootFields,
       maxTotalFields,
-      maxNodes
+      maxNodes,
+      maxSameNamePairs
     );
     if (problem) {
       throw refusal(problem);
@@ -375,17 +480,47 @@ export function queryLimits(
 }
 
 /**
- * A server plugin refusing, with the same 400 answer, a query text longer than `maxLength`
- * characters before it is parsed: parsing and the node count above still read the whole
- * text, and the request body may be up to 1 MB.
+ * Counts the line breaks in a text: a line feed, a carriage return, or the two together as
+ * one. Stops one past `cap`.
  */
-export function queryLengthLimit(maxLength: number): PluginDefinition {
+export function countLineBreaks(text: string, cap: number): number {
+  let count = 0;
+  for (let i = 0; i < text.length && count <= cap; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 10) {
+      count += 1;
+    } else if (code === 13) {
+      count += 1;
+      if (text.charCodeAt(i + 1) === 10) {
+        i += 1;
+      }
+    }
+  }
+
+  return count;
+}
+
+/**
+ * A server plugin refusing, with the same 400 answer, a query text longer than `maxLength`
+ * characters or with more than `maxLines` line breaks, before it is parsed. Parsing and the
+ * node count above still read the whole text, and the request body may be up to 1 MB; and
+ * graphql-js finds the place of every error by counting the lines of the text from its
+ * start, once for each node the error names.
+ */
+export function queryLengthLimit(
+  maxLength: number,
+  maxLines = DEFAULT_MAX_QUERY_LINES
+): PluginDefinition {
   return {
     async requestDidStart() {
       return {
         async didResolveSource({ source }) {
           if (source.length > maxLength) {
             throw refusal(`The query is longer than ${maxLength} characters.`);
+          }
+
+          if (countLineBreaks(source, maxLines) > maxLines) {
+            throw refusal(`The query has more than ${maxLines} line breaks.`);
           }
         }
       };

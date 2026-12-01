@@ -12,9 +12,11 @@ import {
   checkQueryLimits,
   countDocumentFields,
   countDocumentNodes,
+  countLineBreaks,
   FieldCounter,
   introspectionTooDeep,
-  queryLimits
+  queryLimits,
+  SameNamePairs
 } from "../src/graphql/query-limits";
 
 const CAP = 100000;
@@ -166,6 +168,89 @@ describe("countDocumentNodes", () => {
   });
 });
 
+describe("countLineBreaks", () => {
+  it("counts a line feed, a carriage return, and the two together as one", () => {
+    expect(countLineBreaks("{ a }", CAP)).toBe(0);
+    expect(countLineBreaks("{\n a\n}\n", CAP)).toBe(3);
+    expect(countLineBreaks("{\r\n a\r\n}", CAP)).toBe(2);
+    expect(countLineBreaks("{\r a\r}", CAP)).toBe(2);
+    expect(countLineBreaks("\n\r\r\n\n\r", CAP)).toBe(5);
+  });
+
+  it("stops one past the cap", () => {
+    expect(countLineBreaks("\n".repeat(100000), 250)).toBe(251);
+    expect(countLineBreaks("\r\n".repeat(250), 250)).toBe(250);
+  });
+});
+
+describe("SameNamePairs", () => {
+  const pairs = (query: string) => {
+    const document = parse(query);
+    const operation = document.definitions.find(
+      (d) => d.kind === Kind.OPERATION_DEFINITION
+    ) as OperationDefinitionNode;
+    return new SameNamePairs(document).count(operation.selectionSet);
+  };
+
+  it("counts pairs of fields under one response name, wherever they are", () => {
+    expect(pairs("{ a b c { d } }")).toBe(0);
+    // x four times: 6 pairs; a twice: 1 pair
+    expect(pairs("{ a { x x } a { x y } ... on Q { x } }")).toBe(7);
+  });
+
+  it("goes by the alias when there is one", () => {
+    expect(pairs("{ x: a x: b c }")).toBe(1);
+    expect(pairs("{ a x: a y: a }")).toBe(0);
+  });
+
+  it("counts a fragment once for every spread", () => {
+    // x: 2 in each of 3 spreads = 6 fields, 15 pairs; a: 3 fields, 3 pairs
+    expect(pairs("{ a { ...F } a { ...F } a { ...F } } fragment F on X { x x }")).toBe(18);
+    // x: 2 x 2 x 2 = 8 fields, 28 pairs
+    expect(
+      pairs(`{ ...A ...A }
+        fragment A on Q { ...B ...B }
+        fragment B on Q { x x }`)
+    ).toBe(28);
+  });
+
+  it("counts a deep fan-out of spreads quickly", () => {
+    const levels = 60;
+    const parts = ["{ ...F0 }"];
+    for (let i = 0; i < levels; i++) {
+      parts.push(`fragment F${i} on Q { ...F${i + 1} ...F${i + 1} }`);
+    }
+    parts.push(`fragment F${levels} on Q { x }`);
+
+    const started = Date.now();
+    expect(pairs(parts.join("\n"))).toBeGreaterThan(1e30);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("ends on a fragment cycle or an unknown fragment; deep nesting is past any limit", () => {
+    const cycle = "{ x ...A } fragment A on Q { x ...B } fragment B on Q { ...A ...Missing }";
+    expect(pairs(cycle)).toBe(1);
+    const depth = 70;
+    expect(pairs("{ " + "a { ".repeat(depth) + "b" + " }".repeat(depth) + " }")).toBe(Infinity);
+  });
+
+  it("measures the standard introspection query at under half the default limit", () => {
+    expect(pairs(getIntrospectionQuery())).toBe(3723);
+    expect(
+      pairs(
+        getIntrospectionQuery({
+          descriptions: true,
+          specifiedByUrl: true,
+          directiveIsRepeatable: true,
+          schemaDescription: true,
+          inputValueDeprecation: true
+        })
+      )
+    ).toBe(3748);
+    expect(pairs(WALLET_CONF_TX_QUERY)).toBe(19);
+  });
+});
+
 describe("introspectionTooDeep", () => {
   const tooDeep = (query: string) => introspectionTooDeep(parse(query));
 
@@ -297,8 +382,9 @@ describe("checkQueryLimits", () => {
 
   it("allows exactly the total limit and refuses one more", () => {
     // 1 + 299 = 300 fields, then 301
-    expect(checkQueryLimits(parse(`{ a { ${"b ".repeat(299)} } }`), 8, 300)).toBeUndefined();
-    expect(checkQueryLimits(parse(`{ a { ${"b ".repeat(300)} } }`), 8, 300)).toBe(
+    const fields = (n: number) => Array.from({ length: n }, (_, i) => `b${i}`).join(" ");
+    expect(checkQueryLimits(parse(`{ a { ${fields(299)} } }`), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(parse(`{ a { ${fields(300)} } }`), 8, 300)).toBe(
       "The document selects more than 300 fields."
     );
   });
@@ -351,6 +437,42 @@ describe("checkQueryLimits", () => {
       expect(countDocumentFields(document, 301)).toBeLessThan(10);
       expect(checkQueryLimits(document, 8, 300)).toBe(refused);
     }
+  });
+
+  it("allows exactly the limit of same-name pairs and refuses one more", () => {
+    // x five times: 10 pairs
+    const document = parse("{ a { x x x } b { x x } }");
+    expect(checkQueryLimits(document, 8, 300, 1000, 10)).toBeUndefined();
+    expect(checkQueryLimits(document, 8, 300, 1000, 9)).toBe(
+      "The operation has more than 9 pairs of fields with the same response name."
+    );
+
+    // 126 fields under one name: 7875 pairs; 128: 8128
+    const same = (n: number) => parse(`{ a { ${"x ".repeat(n)} } }`);
+    expect(checkQueryLimits(same(126), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(same(128), 8, 300)).toBe(
+      "The operation has more than 8000 pairs of fields with the same response name."
+    );
+  });
+
+  it("counts same-name pairs with fragments expanded, for every operation", () => {
+    // each spread of F brings 40 fields named x: 3 spreads are 120 fields, 7140 pairs; 4 are 12720
+    const fragment = `fragment F on X { ${"x ".repeat(40)} }`;
+    const spreads = (n: number) => Array.from({ length: n }, () => "p { ...F }").join(" ");
+    expect(checkQueryLimits(parse(`{ ${spreads(3)} } ${fragment}`), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(parse(`{ ${spreads(4)} } ${fragment}`), 8, 300)).toBe(
+      "The operation has more than 8000 pairs of fields with the same response name."
+    );
+    expect(
+      checkQueryLimits(parse(`query q { a } query r { ${spreads(4)} } ${fragment}`), 8, 300)
+    ).toBe("The operation has more than 8000 pairs of fields with the same response name.");
+  });
+
+  it("refuses two same-named parents whose 148 subfields each conflict pair by pair", () => {
+    const parent = (field: string) => `a: p { ${`x: ${field} `.repeat(148)} }`;
+    expect(checkQueryLimits(parse(`{ o { ${parent("f")} ${parent("g")} } }`), 8, 300)).toBe(
+      "The operation has more than 8000 pairs of fields with the same response name."
+    );
   });
 
   it("refuses deeply nested introspection lists, allows the standard introspection query", () => {
@@ -473,12 +595,17 @@ describe("queryLimits", () => {
     const fields = Array.from({ length: 299 }, (_, i) => `a: f${i % 7}`).join(" ");
     const document = parse("\n".repeat(10000) + `{ o { ${fields} } }`);
 
+    // with the limit on same-name pairs out of the way, to reach the other rules
+    const rules = [...specifiedRules, queryLimits(8, 300, 1000, 50, 1e9)];
     const started = Date.now();
-    const refusal = refusalOf(() =>
-      validate(wide, document, [...specifiedRules, queryLimits(8, 300)])
-    );
+    const refusal = refusalOf(() => validate(wide, document, rules));
     expect(Date.now() - started).toBeLessThan(1000);
     expect(refusal.body.errors[0].message).toBe("Too many validation errors.");
+
+    expect(
+      refusalOf(() => validate(wide, document, [...specifiedRules, queryLimits(8, 300)])).body
+        .errors[0].message
+    ).toBe("The operation has more than 8000 pairs of fields with the same response name.");
   });
 
   it("stops validation with a 400 answer on deeply nested introspection lists", () => {

@@ -22,6 +22,8 @@ declare global {
       MAX_NODES?: string;
       MAX_QUERY_LENGTH?: string;
       MAX_VALIDATION_ERRORS?: string;
+      MAX_QUERY_LINES?: string;
+      MAX_SAME_NAME_PAIRS?: string;
       MAX_SKIP?: string;
 
       PORT?: string;

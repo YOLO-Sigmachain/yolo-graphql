@@ -5,6 +5,7 @@ import { queryLengthLimit } from "../src/graphql/query-limits";
 import { LimitedApolloServer } from "../src/limited-server";
 
 const MAX_LENGTH = 200;
+const MAX_LINES = 10;
 
 function send(
   port: number,
@@ -66,7 +67,7 @@ describe("queryLengthLimit", () => {
       typeDefs,
       resolvers,
       csrfPrevention: true,
-      plugins: [queryLengthLimit(MAX_LENGTH)]
+      plugins: [queryLengthLimit(MAX_LENGTH, MAX_LINES)]
     });
     const info = await server.listen({ port: 0, host: "127.0.0.1" });
     port = (info as unknown as AddressInfo).port;
@@ -117,6 +118,41 @@ describe("queryLengthLimit", () => {
     );
     expect(status).toBe(400);
     expect(JSON.parse(text)).toEqual(refused);
+  });
+
+  it("answers a query of exactly the limit of line breaks, however they are written", async () => {
+    for (const lineBreak of ["\n", "\r\n", "\r"]) {
+      const query = "{" + lineBreak.repeat(MAX_LINES) + "a }";
+      const post = await send(port, "POST", "/", JSON.stringify({ query }));
+      expect(post).toMatchObject({ status: 200, text: '{"data":{"a":1}}\n' });
+    }
+  });
+
+  it("refuses one more line break with a 400 JSON answer, before parsing", async () => {
+    const tooManyLines = {
+      errors: [
+        {
+          message: `The query has more than ${MAX_LINES} line breaks.`,
+          extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+        }
+      ]
+    };
+
+    for (const lineBreak of ["\n", "\r\n", "\r"]) {
+      const query = "{" + lineBreak.repeat(MAX_LINES + 1) + "a }";
+      const post = await send(port, "POST", "/", JSON.stringify({ query }));
+      expect(post.status).toBe(400);
+      expect(post.type).toMatch(/^application\/json/);
+      expect(JSON.parse(post.text)).toEqual(tooManyLines);
+
+      const get = await send(port, "GET", `/?query=${encodeURIComponent(query)}`);
+      expect(get.status).toBe(400);
+      expect(JSON.parse(get.text)).toEqual(tooManyLines);
+    }
+
+    const unparsable = "{ a {" + "\n".repeat(MAX_LINES + 1);
+    const { text } = await send(port, "POST", "/", JSON.stringify({ query: unparsable }));
+    expect(JSON.parse(text)).toEqual(tooManyLines);
   });
 
   it("keeps answering and leaves no unhandled rejection", async () => {
