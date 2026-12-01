@@ -1,4 +1,3 @@
-import { ErgoAddress } from "@fleet-sdk/core";
 import {
   BoxEntity,
   UnconfirmedBoxEntity,
@@ -7,6 +6,7 @@ import {
 } from "../entities";
 import { BaseRepository, RepositoryDataContext } from "./base-repository";
 import { FindManyParams } from "./repository-interface";
+import { addressToErgoTree } from "../utils";
 
 type TransactionFindOptions = FindManyParams<UnconfirmedTransactionEntity> & {
   address?: string;
@@ -24,11 +24,11 @@ export class UnconfirmedTransactionRepository extends BaseRepository<Unconfirmed
   ): Promise<UnconfirmedTransactionEntity[]> {
     const { address, addresses, transactionIds } = options;
     const ergoTrees = addresses
-      ? addresses.map((address) => ErgoAddress.fromBase58(address).ergoTree)
+      ? addresses.map((address) => addressToErgoTree(address))
       : [];
     const records = await this.findBase(options, (filterQuery) => {
       if (address) {
-        ergoTrees.push(ErgoAddress.fromBase58(address).ergoTree);
+        ergoTrees.push(addressToErgoTree(address));
       }
 
       if (ergoTrees.length > 0) {

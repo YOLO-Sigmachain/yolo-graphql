@@ -1,10 +1,10 @@
 import { GraphQLResolveInfo } from "graphql";
 import { Args, ArgsType, Ctx, Field, Info, Int, Query, Resolver } from "type-graphql";
 import { Transaction } from "../objects/transaction";
-import { removeUndefined } from "../../utils";
+import { MAX_ADDRESS_LENGTH, removeUndefined } from "../../utils";
 import { GraphQLContext } from "../context-type";
 import { PaginationArguments } from "./pagination-arguments";
-import { ArrayMaxSize } from "class-validator";
+import { ArrayMaxSize, MaxLength } from "class-validator";
 
 @ArgsType()
 class TransactionArguments {
@@ -24,10 +24,12 @@ class TransactionArguments {
 
   /** @deprecated */
   @Field(() => String, { nullable: true })
+  @MaxLength(MAX_ADDRESS_LENGTH)
   address?: string;
 
   @Field(() => [String], { nullable: true })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses?: string[];
 
   @Field(() => Int, { nullable: true })

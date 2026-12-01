@@ -1,6 +1,6 @@
 import { AxiosError } from "axios";
 import { GraphQLError, GraphQLResolveInfo } from "graphql";
-import { ArrayMaxSize, isDefined, IsEmpty, ValidateIf } from "class-validator";
+import { ArrayMaxSize, isDefined, IsEmpty, MaxLength, ValidateIf } from "class-validator";
 import {
   Arg,
   Args,
@@ -13,8 +13,8 @@ import {
   Query,
   Resolver
 } from "type-graphql";
-import { describeNodeError, nodeService } from "../../services";
-import { removeUndefined } from "../../utils";
+import { describeNodeError, nodeDetail, nodeService } from "../../services";
+import { MAX_ADDRESS_LENGTH, removeUndefined } from "../../utils";
 import { GraphQLContext } from "../context-type";
 import { SignedTransactionInput } from "../input-types";
 import { Mempool } from "../objects";
@@ -36,10 +36,12 @@ class UnconfirmedTransactionArguments {
 
   /** @deprecated */
   @Field(() => String, { nullable: true })
+  @MaxLength(MAX_ADDRESS_LENGTH)
   address?: string;
 
   @Field(() => [String], { nullable: true })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses?: string[];
 }
 
@@ -51,6 +53,8 @@ class UnconfirmedBoxArguments {
   @Field(() => String, { nullable: true })
   transactionId?: string;
 
+  // no @MaxLength here: @ValidateIf switches off every check on this property unless ergoTree
+  // is given; the length of this address is checked where it is decoded
   @ValidateIf((o: UnconfirmedBoxArguments) => isDefined(o.ergoTree))
   @IsEmpty({ message: REDUNDANT_QUERY_MESSAGE })
   @Field(() => String, { nullable: true })
@@ -58,6 +62,7 @@ class UnconfirmedBoxArguments {
 
   @Field(() => [String], { nullable: true })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses?: string[];
 
   @ValidateIf((o: UnconfirmedBoxArguments) => isDefined(o.address))
@@ -84,6 +89,7 @@ class UnconfirmedBoxArguments {
 class UnconfirmedAddressesQueryArgs {
   @Field(() => [String], { nullable: false })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses!: string[];
 }
 
@@ -225,7 +231,9 @@ export class MempoolResolver {
     } catch (e) {
       if (e instanceof AxiosError) {
         if (e.response?.data?.error === 400) {
-          throw new GraphQLError(e.response?.data?.detail);
+          throw new GraphQLError(
+            nodeDetail(e.response.data.detail, "The node refused the transaction")
+          );
         }
       }
 
@@ -242,7 +250,9 @@ export class MempoolResolver {
     } catch (e) {
       if (e instanceof AxiosError) {
         if (e.response?.data?.error === 400) {
-          throw new GraphQLError(e.response?.data?.detail);
+          throw new GraphQLError(
+            nodeDetail(e.response.data.detail, "The node refused the transaction")
+          );
         }
       }
 

@@ -12,11 +12,11 @@ import {
   registerEnumType
 } from "type-graphql";
 import { Box } from "../objects";
-import { removeUndefined } from "../../utils";
+import { MAX_ADDRESS_LENGTH, removeUndefined } from "../../utils";
 import { isFieldSelected } from "./utils";
 import { GraphQLContext } from "../context-type";
 import { PaginationArguments } from "./pagination-arguments";
-import { ValidateIf, IsEmpty, isDefined, ArrayMaxSize } from "class-validator";
+import { ValidateIf, IsEmpty, isDefined, ArrayMaxSize, MaxLength } from "class-validator";
 import { HeightFilterType } from "../../context/box-repository";
 
 registerEnumType(HeightFilterType, {
@@ -97,10 +97,12 @@ class BoxesQueryArgs {
 
   /** @deprecated */
   @Field(() => String, { nullable: true })
+  @MaxLength(MAX_ADDRESS_LENGTH)
   address?: string;
 
   @Field(() => [String], { nullable: true })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses?: string[];
 
   /** @deprecated */

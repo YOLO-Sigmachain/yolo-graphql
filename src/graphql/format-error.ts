@@ -2,6 +2,7 @@ import { InvalidAddress } from "@fleet-sdk/core";
 import { ApolloError } from "apollo-server";
 import { GraphQLError, GraphQLFormattedError } from "graphql";
 import { ArgumentValidationError } from "type-graphql";
+import { MAX_MESSAGE_LENGTH } from "../consts";
 import { errorText } from "../utils";
 
 export const INTERNAL_ERROR_MESSAGE = "Internal server error";
@@ -17,7 +18,8 @@ const PLAIN_MESSAGES = [
   "Operation batching disabled.",
   "Schema is not configured for subscriptions.",
   "Must provide operation name if query contains multiple operations.",
-  "Must provide an operation."
+  "Must provide an operation.",
+  "Too many errors processing variables, error limit reached. Execution aborted."
 ];
 const PLAIN_MESSAGE_PREFIXES = [
   "Cannot return null for non-nullable field",
@@ -62,7 +64,8 @@ export function isInternalError(error: GraphQLError): boolean {
  * Removes `extensions.exception` (SQL text, stack traces, validation targets) from every error
  * and replaces the message of internal errors with a generic one, logging them in one line.
  * A document the parser gave up on without a syntax error of its own (nested too deeply for
- * it, for one) is answered as a plain syntax error.
+ * it, for one) is answered as a plain syntax error. No message is answered beyond its first
+ * MAX_MESSAGE_LENGTH characters: some repeat the client's input, at any length.
  */
 export function formatError(error: GraphQLError): GraphQLFormattedError {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -78,6 +81,10 @@ export function formatError(error: GraphQLError): GraphQLFormattedError {
     extensions.code = "INTERNAL_SERVER_ERROR";
   } else if (extensions.code === "GRAPHQL_PARSE_FAILED" && !message.startsWith("Syntax Error")) {
     message = UNPARSABLE_MESSAGE;
+  }
+
+  if (message.length > MAX_MESSAGE_LENGTH) {
+    message = message.slice(0, MAX_MESSAGE_LENGTH);
   }
 
   return {

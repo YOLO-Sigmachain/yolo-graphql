@@ -1,5 +1,6 @@
 import { BaseRedisCache, RedisClient } from "apollo-server-cache-redis";
 import Redis from "ioredis";
+import { MAX_CACHED_VALUE_LENGTH } from "./consts";
 import { errorText, removeUndefined } from "./utils";
 
 const { REDIS_HOST, REDIS_PORT, REDIS_USER_NAME, REDIS_USER_PWD } = process.env;
@@ -23,6 +24,7 @@ export const redisClient = client as RedisClient;
 
 let cacheDown = false;
 let flushPending = false;
+let generation = 0;
 
 client.on("error", (e: Error) => {
   if (!cacheDown) {
@@ -42,8 +44,17 @@ client.on("ready", () => {
   }
 });
 
+/**
+ * How often the cache has been emptied. A request that started before the last time must
+ * not store its answer: it may have read the state before the new block.
+ */
+export function cacheGeneration(): number {
+  return generation;
+}
+
 /** Empties the cache. When Redis is away, it is emptied again once it is back. */
 export function flushCache(): void {
+  generation += 1;
   flushPending = false;
   redisClient.flushdb().catch((e: Error) => {
     flushPending = true;
@@ -62,6 +73,11 @@ export class OptionalRedisCache extends BaseRedisCache {
   }
 
   override async set(key: string, value: string, options?: Parameters<BaseRedisCache["set"]>[2]) {
+    // a few dozen answers of several megabytes would push everything else out of the cache
+    if (value.length > MAX_CACHED_VALUE_LENGTH) {
+      return;
+    }
+
     try {
       await super.set(key, value, options);
     } catch {

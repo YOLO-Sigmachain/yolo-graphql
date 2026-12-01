@@ -25,6 +25,8 @@ declare global {
       MAX_QUERY_LINES?: string;
       MAX_SAME_NAME_PAIRS?: string;
       MAX_ALIASES?: string;
+      MAX_QUERY_VARIABLES_LENGTH?: string;
+      MAX_ADDRESS_LENGTH?: string;
       MAX_SKIP?: string;
 
       PORT?: string;

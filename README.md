@@ -6,7 +6,7 @@ This is the YOLO SigmaChain fork of [ergo-graphql](https://github.com/nautls/erg
 - **What changes:**
   - Genesis boxes and their assets, which have no header or transaction row in the explorer database, are kept in query results and balances, and a box's `transaction` field can be null.
   - The HTTP port and host are settings (`PORT`, `HOST`), with 3000 and all interfaces as the defaults.
-  - Request limits: at most 8 top-level fields and 300 fields in all per operation (`MAX_ROOT_FIELDS`, `MAX_FIELDS`), a query text of at most 16384 characters, 200 line breaks and 1000 syntax nodes (`MAX_QUERY_LENGTH`, `MAX_QUERY_LINES`, `MAX_NODES`), at most 8000 pairs of fields with the same response name per operation (`MAX_SAME_NAME_PAIRS`), at most 30 aliased fields per operation (`MAX_ALIASES`), no fragment that no operation uses, introspection lists (`fields`, `interfaces`, `possibleTypes`, `inputFields`) nested at most two deep, at most 50 validation errors reported for one query (`MAX_VALIDATION_ERRORS`), `skip` at most 100000 (`MAX_SKIP`), at most 20 header ids per query, a 1 MB request body, no batched requests and no stored (persisted) queries. A request waits at most 10 s for a database connection and a node request at most 10 s.
+  - Request limits: at most 8 top-level fields and 300 fields in all per operation (`MAX_ROOT_FIELDS`, `MAX_FIELDS`), a query text of at most 4096 characters, 200 line breaks and 1000 syntax nodes (`MAX_QUERY_LENGTH`, `MAX_QUERY_LINES`, `MAX_NODES`), variables of at most 16384 characters as JSON except for mutations (`MAX_QUERY_VARIABLES_LENGTH`), addresses of at most 2048 characters (`MAX_ADDRESS_LENGTH`), at most 8000 pairs of fields with the same response name per operation (`MAX_SAME_NAME_PAIRS`), at most 30 aliased fields per operation (`MAX_ALIASES`), no fragment that no operation uses, introspection lists (`fields`, `interfaces`, `possibleTypes`, `inputFields`) nested at most two deep, at most 50 validation errors reported for one query (`MAX_VALIDATION_ERRORS`), `skip` at most 100000 (`MAX_SKIP`), at most 20 header ids per query, a 1 MB request body, no batched requests and no stored (persisted) queries. A request waits at most 10 s for a database connection and a node request at most 10 s.
   - Redis is optional: while it is away, requests are answered from the database without the cache.
   - Error answers carry no internals: unexpected errors are answered with a generic message and logged in one line on the server.
   - Start-up failures log one line and exit with a non-zero status.
@@ -58,11 +58,13 @@ MAX_ROOT_FIELDS = 8       # optional: maximum top-level fields in one operation,
 MAX_FIELDS = 300          # optional: maximum fields in one operation, fragments expanded
 MAX_SKIP = 100000         # optional: maximum value of the skip argument
 MAX_NODES = 1000          # optional: maximum syntax nodes in one query document (fields, arguments, values, directives, ...)
-MAX_QUERY_LENGTH = 16384  # optional: maximum length of the query text, in characters
+MAX_QUERY_LENGTH = 4096   # optional: maximum length of the query text, in characters
 MAX_VALIDATION_ERRORS = 50 # optional: validation errors reported for one query before it is refused outright
 MAX_QUERY_LINES = 200     # optional: maximum line breaks in the query text
 MAX_SAME_NAME_PAIRS = 8000 # optional: maximum pairs of fields with the same response name in one operation, fragments expanded
 MAX_ALIASES = 30          # optional: maximum aliased fields in one operation, fragments expanded
+MAX_QUERY_VARIABLES_LENGTH = 16384 # optional: maximum length of the variables as JSON, in characters; mutations are exempt
+MAX_ADDRESS_LENGTH = 2048 # optional: maximum length of an address, in characters
 ```
 
 ### Compile and run for development

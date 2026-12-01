@@ -13,12 +13,14 @@ import {
   Resolver,
   Root
 } from "type-graphql";
-import { ArrayMaxSize } from "class-validator";
+import { ArrayMaxSize, MaxLength } from "class-validator";
+import { MAX_ADDRESS_LENGTH } from "../../utils";
 
 @ArgsType()
 class AddressesQueryArgs {
   @Field(() => [String], { nullable: false })
   @ArrayMaxSize(20)
+  @MaxLength(MAX_ADDRESS_LENGTH, { each: true })
   addresses!: string[];
 }
 

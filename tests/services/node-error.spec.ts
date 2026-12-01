@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders } from "axios";
-import { describeNodeError } from "../../src/services/node-service";
+import { describeNodeError, nodeDetail } from "../../src/services/node-service";
 
 describe("describeNodeError", () => {
   it("names the method, the path and the status, never credentials or headers", () => {
@@ -27,5 +27,23 @@ describe("describeNodeError", () => {
     expect(describeNodeError(new Error("first line\nsecond line"))).toBe(
       "Node request failed: first line"
     );
+  });
+});
+
+describe("nodeDetail", () => {
+  it("passes the node's reason on, at most its first 1000 characters", () => {
+    expect(nodeDetail("Malformed transaction: inputs not in UTXO.", "refused")).toBe(
+      "Malformed transaction: inputs not in UTXO."
+    );
+    expect(nodeDetail("d".repeat(30000), "refused")).toBe("d".repeat(1000));
+  });
+
+  it("uses the fallback when the node gives no reason or not a text", () => {
+    expect(nodeDetail(undefined, "The node refused the transaction")).toBe(
+      "The node refused the transaction"
+    );
+    expect(nodeDetail(null, "refused")).toBe("refused");
+    expect(nodeDetail({ a: [1, 2, { b: "c" }] }, "refused")).toBe("refused");
+    expect(nodeDetail(400, "refused")).toBe("refused");
   });
 });

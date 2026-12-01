@@ -6,6 +6,7 @@ import { LimitedApolloServer } from "../src/limited-server";
 
 const MAX_LENGTH = 200;
 const MAX_LINES = 10;
+const MAX_VARIABLES_LENGTH = 100;
 
 function send(
   port: number,
@@ -43,10 +44,16 @@ function queryOf(length: number) {
 describe("queryLengthLimit", () => {
   const typeDefs = gql`
     type Query {
-      a: Int
+      a(x: Int, list: [String!]): Int
+    }
+    type Mutation {
+      m(input: Input!): Int
+    }
+    input Input {
+      id: String!
     }
   `;
-  const resolvers = { Query: { a: () => 1 } };
+  const resolvers = { Query: { a: () => 1 }, Mutation: { m: () => 2 } };
   const refused = {
     errors: [
       {
@@ -67,7 +74,7 @@ describe("queryLengthLimit", () => {
       typeDefs,
       resolvers,
       csrfPrevention: true,
-      plugins: [queryLengthLimit(MAX_LENGTH, MAX_LINES)]
+      plugins: [queryLengthLimit(MAX_LENGTH, MAX_LINES, MAX_VARIABLES_LENGTH)]
     });
     const info = await server.listen({ port: 0, host: "127.0.0.1" });
     port = (info as unknown as AddressInfo).port;
@@ -153,6 +160,131 @@ describe("queryLengthLimit", () => {
     const unparsable = "{ a {" + "\n".repeat(MAX_LINES + 1);
     const { text } = await send(port, "POST", "/", JSON.stringify({ query: unparsable }));
     expect(JSON.parse(text)).toEqual(tooManyLines);
+  });
+
+  const refusedWith = (message: string) => ({
+    errors: [{ message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
+  });
+  const answer = async (body: unknown) => {
+    const { status, type, text } = await send(port, "POST", "/", JSON.stringify(body));
+    expect(type).toMatch(/^application\/json/);
+    return { status, body: JSON.parse(text) };
+  };
+
+  it("refuses an operation name that is not a string, however deeply nested", async () => {
+    const refused = { status: 400, body: refusedWith("operationName must be a string.") };
+    expect(await answer({ query: "{ a }", operationName: 7 })).toEqual(refused);
+    expect(await answer({ query: "{ a }", operationName: [["x"]] })).toEqual(refused);
+
+    const deep = "[".repeat(120000) + "]".repeat(120000);
+    const { status, text } = await send(
+      port,
+      "POST",
+      "/",
+      `{"query":"{ a }","operationName":${deep}}`
+    );
+    expect({ status, body: JSON.parse(text) }).toEqual(refused);
+
+    expect(await answer({ query: "query q { a }", operationName: "q" })).toEqual({
+      status: 200,
+      body: { data: { a: 1 } }
+    });
+    expect(await answer({ query: "{ a }", operationName: null })).toMatchObject({ status: 200 });
+  });
+
+  it("allows variables of exactly the limit for a query and refuses one character more", async () => {
+    const query = "query($list: [String!]) { a(list: $list) }";
+    // {"list":["xxx..."]} is 13 characters around the text
+    const variables = (length: number) => ({ list: ["x".repeat(length - 13)] });
+    expect(JSON.stringify(variables(MAX_VARIABLES_LENGTH))).toHaveLength(MAX_VARIABLES_LENGTH);
+
+    expect(await answer({ query, variables: variables(MAX_VARIABLES_LENGTH) })).toEqual({
+      status: 200,
+      body: { data: { a: 1 } }
+    });
+    expect(await answer({ query, variables: variables(MAX_VARIABLES_LENGTH + 1) })).toEqual({
+      status: 400,
+      body: refusedWith(`The variables are longer than ${MAX_VARIABLES_LENGTH} characters.`)
+    });
+  });
+
+  it("counts variables the operation does not declare, and ones too deep to write out", async () => {
+    const refused = {
+      status: 400,
+      body: refusedWith(`The variables are longer than ${MAX_VARIABLES_LENGTH} characters.`)
+    };
+    expect(await answer({ query: "{ a }", variables: { unused: "x".repeat(200) } })).toEqual(
+      refused
+    );
+
+    const deep = "[".repeat(100000) + "]".repeat(100000);
+    const { status, text } = await send(
+      port,
+      "POST",
+      "/",
+      `{"query":"{ a }","variables":{"deep":${deep}}}`
+    );
+    expect({ status, body: JSON.parse(text) }).toEqual(refused);
+  });
+
+  it("does not limit the variables of a mutation", async () => {
+    const query = "mutation($input: Input!) { m(input: $input) }";
+    const variables = { input: { id: "x".repeat(10 * MAX_VARIABLES_LENGTH) } };
+    expect(await answer({ query, variables })).toEqual({ status: 200, body: { data: { m: 2 } } });
+  });
+
+  it("answers a variable of the wrong type with the first error only, in short", async () => {
+    expect(
+      await answer({ query: "query($x: Int) { a(x: $x) }", variables: { x: "abc" } })
+    ).toEqual({
+      status: 400,
+      body: refusedWith(
+        'Variable "$x" got invalid value "abc"; Int cannot represent non-integer value: "abc"'
+      )
+    });
+    expect(await answer({ query: "query($x: Int!) { a(x: $x) }" })).toEqual({
+      status: 400,
+      body: refusedWith('Variable "$x" of required type "Int!" was not provided.')
+    });
+
+    // an input object with 60 unknown keys of 2000 characters each: graphql-js would report
+    // 50 of them, repeating the whole object in each
+    const input = Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [`k${i}`, "\\".repeat(2000)])
+    );
+    const { status, text } = await send(
+      port,
+      "POST",
+      "/",
+      JSON.stringify({
+        query: "mutation($input: Input!) { m(input: $input) }",
+        variables: { input }
+      })
+    );
+    const body = JSON.parse(text);
+    expect(status).toBe(400);
+    expect(text.length).toBeLessThan(2000);
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors[0].message).toHaveLength(500);
+    expect(body.errors[0].message).toMatch(/^Variable "\$input" got invalid value \{ k0: "/);
+  });
+
+  it("leaves a wrong or missing operation name to graphql-js", async () => {
+    const query = "query one { a } query two { a }";
+    expect(await answer({ query, operationName: "three" })).toMatchObject({
+      status: 400,
+      body: { errors: [{ message: 'Unknown operation named "three".' }] }
+    });
+    expect(await answer({ query, variables: { x: "y".repeat(500) } })).toMatchObject({
+      status: 400,
+      body: {
+        errors: [{ message: "Must provide operation name if query contains multiple operations." }]
+      }
+    });
+    expect(await answer({ query, operationName: "two" })).toEqual({
+      status: 200,
+      body: { data: { a: 1 } }
+    });
   });
 
   it("keeps answering and leaves no unhandled rejection", async () => {

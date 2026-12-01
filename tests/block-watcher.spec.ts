@@ -26,8 +26,9 @@ describe("blockWatcher", () => {
       .mockResolvedValue(7);
     const onNewBlock = jest.fn();
 
+    const getLastHeaderId = jest.fn().mockResolvedValue("a");
     blockWatcher
-      .start({ getMaxHeight } as unknown as HeaderRepository, 5)
+      .start({ getMaxHeight, getLastHeaderId } as unknown as HeaderRepository, 5)
       .onNewBlock(onNewBlock);
 
     for (let read = 1; read <= 2; read++) {
@@ -53,5 +54,45 @@ describe("blockWatcher", () => {
     await settle();
     expect(getMaxHeight).toHaveBeenCalledTimes(4);
     expect(onNewBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a change of the last header as well as of the height", async () => {
+    let tip = { height: 10, headerId: "a" };
+    const repository = {
+      getMaxHeight: jest.fn(async () => tip.height),
+      getLastHeaderId: jest.fn(async () => tip.headerId)
+    };
+    const onNewBlock = jest.fn();
+    const tick = async () => {
+      jest.advanceTimersByTime(5000);
+      await settle();
+    };
+
+    blockWatcher.start(repository as unknown as HeaderRepository, 5).onNewBlock(onNewBlock);
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(1);
+
+    // nothing new
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(1);
+
+    // another block at the same height
+    tip = { height: 10, headerId: "b" };
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(2);
+
+    // a lower tip
+    tip = { height: 9, headerId: "c" };
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(3);
+    expect(onNewBlock).toHaveBeenLastCalledWith(9);
+
+    // and a higher one
+    tip = { height: 11, headerId: "d" };
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(4);
+
+    await tick();
+    expect(onNewBlock).toHaveBeenCalledTimes(4);
   });
 });

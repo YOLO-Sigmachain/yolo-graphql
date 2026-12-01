@@ -1,4 +1,4 @@
-import { HttpQueryError, PluginDefinition } from "apollo-server-core";
+import { HttpQueryError, PluginDefinition, ValidationError } from "apollo-server-core";
 import {
   BREAK,
   DefinitionNode,
@@ -9,10 +9,12 @@ import {
   ValidationRule,
   visit
 } from "graphql";
+import { getVariableValues } from "graphql/execution/values";
 import {
   DEFAULT_MAX_ALIASES,
   DEFAULT_MAX_NODES,
   DEFAULT_MAX_QUERY_LINES,
+  DEFAULT_MAX_QUERY_VARIABLES_LENGTH,
   DEFAULT_MAX_SAME_NAME_PAIRS,
   DEFAULT_MAX_VALIDATION_ERRORS
 } from "../consts";
@@ -496,6 +498,9 @@ export function checkQueryLimits(
   return undefined;
 }
 
+/** How much of a variable error's message is answered. */
+export const MAX_VARIABLE_MESSAGE_LENGTH = 500;
+
 function refusal(message: string): HttpQueryError {
   return new HttpQueryError(
     400,
@@ -594,27 +599,82 @@ export function countLineBreaks(text: string, cap: number): number {
   return count;
 }
 
+// The same 400 answer for a hook that runs after parsing: Apollo answers an error thrown
+// there itself, and would put the JSON text of an HttpQueryError inside another error.
+function operationRefusal(message: string): ValidationError {
+  return new ValidationError(message);
+}
+
+/** The length of a value written as JSON; past any limit when it cannot be written. */
+function jsonLength(value: unknown): number {
+  try {
+    return JSON.stringify(value)?.length ?? 0;
+  } catch {
+    return Infinity;
+  }
+}
+
 /**
- * A server plugin refusing, with the same 400 answer, a query text longer than `maxLength`
- * characters or with more than `maxLines` line breaks, before it is parsed. Parsing and the
- * node count above still read the whole text, and the request body may be up to 1 MB; and
- * graphql-js finds the place of every error by counting the lines of the text from its
- * start, once for each node the error names.
+ * A server plugin refusing, with the same 400 answer:
+ * - before the query is parsed, a query text longer than `maxLength` characters or with more
+ *   than `maxLines` line breaks, and an operation name that is not a string. Parsing and
+ *   the node count above still read the whole text, and the request body may be up to 1 MB;
+ *   and graphql-js finds the place of every error by counting the lines of the text from
+ *   its start, once for each node the error names.
+ * - before execution, variables that take more than `maxVariablesLength` characters as JSON,
+ *   unless the operation is a mutation (a signed transaction is large), and variables that
+ *   do not fit their declared types. For the latter graphql-js writes the whole offending
+ *   value into each of up to 50 errors, a hundred times the size of the request; here the
+ *   check stops at the first error and answers its first MAX_VARIABLE_MESSAGE_LENGTH
+ *   characters.
  */
 export function queryLengthLimit(
   maxLength: number,
-  maxLines = DEFAULT_MAX_QUERY_LINES
+  maxLines = DEFAULT_MAX_QUERY_LINES,
+  maxVariablesLength = DEFAULT_MAX_QUERY_VARIABLES_LENGTH
 ): PluginDefinition {
   return {
     async requestDidStart() {
       return {
-        async didResolveSource({ source }) {
+        async didResolveSource({ source, request }) {
+          const operationName: unknown = request.operationName;
+          if (operationName != null && typeof operationName !== "string") {
+            throw refusal("operationName must be a string.");
+          }
+
           if (source.length > maxLength) {
             throw refusal(`The query is longer than ${maxLength} characters.`);
           }
 
           if (countLineBreaks(source, maxLines) > maxLines) {
             throw refusal(`The query has more than ${maxLines} line breaks.`);
+          }
+        },
+
+        async didResolveOperation({ request, operation, schema }) {
+          // no operation: the name asked for is not in the document, or none was given for
+          // a document of several; graphql-js answers that before it looks at variables
+          if (!operation) {
+            return;
+          }
+
+          const variables = request.variables ?? {};
+          if (operation.operation !== "mutation" && jsonLength(variables) > maxVariablesLength) {
+            throw operationRefusal(
+              `The variables are longer than ${maxVariablesLength} characters.`
+            );
+          }
+
+          const coerced = getVariableValues(
+            schema,
+            operation.variableDefinitions ?? [],
+            variables,
+            { maxErrors: 1 }
+          );
+          if (coerced.errors) {
+            throw operationRefusal(
+              coerced.errors[0].message.slice(0, MAX_VARIABLE_MESSAGE_LENGTH)
+            );
           }
         }
       };

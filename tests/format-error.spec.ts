@@ -147,6 +147,9 @@ describe("formatError", () => {
     new GraphQLError("Schema is not configured for subscriptions."),
     new GraphQLError("Must provide operation name if query contains multiple operations."),
     new GraphQLError("Must provide an operation."),
+    new GraphQLError(
+      "Too many errors processing variables, error limit reached. Execution aborted."
+    ),
     new GraphQLError('Unknown operation named "b".'),
     new GraphQLError("Cannot return null for non-nullable field State.params.")
   ])("keeps a message meant for the client that has no original error: %s", (error) => {
@@ -184,6 +187,17 @@ describe("formatError", () => {
       extensions: { code: "GRAPHQL_PARSE_FAILED" }
     });
     expect(logged).toEqual([]);
+  });
+
+  it("answers at most the first 1000 characters of any message", () => {
+    const reason = "x".repeat(5000);
+    expect(asApolloWould(new GraphQLError(reason)).message).toBe("x".repeat(1000));
+
+    const [input] = formatApolloErrors([new UserInputError(reason)], { formatter: formatError });
+    expect(input.message).toBe("x".repeat(1000));
+
+    const exact = "y".repeat(1000);
+    expect(asApolloWould(new GraphQLError(exact)).message).toBe(exact);
   });
 
   it("keeps graphql-js's non-null messages", () => {

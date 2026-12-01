@@ -57,6 +57,29 @@ describe('NodeService', () => {
   });
 
   /**
+   * @description Run the three node requests and inspect the options passed to axios
+   * @expected Should set a time limit that does not depend on idle time, a reply size limit and no redirects
+   */
+  it('Should limit the time and the size of every node request', async() => {
+    const get = jest.fn().mockResolvedValue({});
+    const post = jest.fn().mockResolvedValue({});
+    axios.get = get;
+    axios.post = post;
+
+    await nodeService.getNodeInfo();
+    await nodeService.checkTransaction(null as never);
+    await nodeService.submitTransaction(null as never);
+
+    for (const options of [get.mock.calls[0][1], post.mock.calls[0][2], post.mock.calls[1][2]]) {
+      expect(options).toMatchObject({ timeout: 10000, maxContentLength: 1000000, maxRedirects: 0 });
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+      expect(options.signal.aborted).toBe(false);
+    }
+    // each request has its own clock
+    expect(post.mock.calls[0][2].signal).not.toBe(post.mock.calls[1][2].signal);
+  });
+
+  /**
    * @description Run checkTransaction to check the transaction
    * @expected Should return transaction
    */

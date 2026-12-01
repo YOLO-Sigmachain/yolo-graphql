@@ -1,5 +1,5 @@
 import axios, { AxiosError } from "axios";
-import { NODE_REQUEST_TIMEOUT_MS } from "../consts";
+import { MAX_MESSAGE_LENGTH, NODE_MAX_REPLY_BYTES, NODE_REQUEST_TIMEOUT_MS } from "../consts";
 import { SignedTransactionInput } from "../graphql/input-types";
 import { errorText } from "../utils";
 
@@ -24,20 +24,40 @@ class NodeService {
   }
 
   public checkTransaction(transaction: SignedTransactionInput) {
-    return axios.post(this._baseUrl + "/transactions/check", transaction, {
-      timeout: NODE_REQUEST_TIMEOUT_MS
-    });
+    return axios.post(this._baseUrl + "/transactions/check", transaction, requestLimits());
   }
 
   public submitTransaction(transaction: SignedTransactionInput) {
-    return axios.post(this._baseUrl + "/transactions", transaction, {
-      timeout: NODE_REQUEST_TIMEOUT_MS
-    });
+    return axios.post(this._baseUrl + "/transactions", transaction, requestLimits());
   }
 
   public getNodeInfo() {
-    return axios.get(this._baseUrl + "/info", { timeout: NODE_REQUEST_TIMEOUT_MS });
+    return axios.get(this._baseUrl + "/info", requestLimits());
   }
+}
+
+/**
+ * Limits for one node request. `timeout` only ends a request on which nothing arrives; the
+ * signal ends it after the same time however slowly the reply trickles in. A reply larger
+ * than NODE_MAX_REPLY_BYTES is not read to its end, and redirects are not followed.
+ */
+function requestLimits() {
+  // AbortSignal.timeout exists from Node 17.3; the Node typings in use do not declare it
+  const signals = AbortSignal as unknown as { timeout(milliseconds: number): AbortSignal };
+  return {
+    timeout: NODE_REQUEST_TIMEOUT_MS,
+    signal: signals.timeout(NODE_REQUEST_TIMEOUT_MS),
+    maxContentLength: NODE_MAX_REPLY_BYTES,
+    maxRedirects: 0
+  };
+}
+
+/**
+ * The reason the node gave for a refusal, for the client: its `detail` when that is a text,
+ * at most MAX_MESSAGE_LENGTH characters of it, or else `fallback`.
+ */
+export function nodeDetail(detail: unknown, fallback: string): string {
+  return typeof detail === "string" ? detail.slice(0, MAX_MESSAGE_LENGTH) : fallback;
 }
 
 /**

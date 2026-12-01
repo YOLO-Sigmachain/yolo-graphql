@@ -22,6 +22,16 @@ describe("OptionalRedisCache", () => {
     await expect(cache.delete("key")).resolves.toBe(false);
   });
 
+  it("does not store a value over the size limit", async () => {
+    const set = jest.fn(async () => "OK");
+    const cache = new OptionalRedisCache({ client: { ...client, set } as unknown as RedisClient });
+
+    await cache.set("small", "x".repeat(262144), { ttl: 10 });
+    expect(set).toHaveBeenCalledTimes(1);
+    await cache.set("large", "x".repeat(262145), { ttl: 10 });
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
   it("returns what Redis holds when it is there", async () => {
     const working = {
       ...client,

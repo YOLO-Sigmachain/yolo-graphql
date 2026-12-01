@@ -2,7 +2,7 @@ import { Resolver, FieldResolver, Ctx, Query, Info, Root } from "type-graphql";
 import { GraphQLError, GraphQLResolveInfo } from "graphql";
 import { State } from "../objects";
 import { GraphQLContext } from "../context-type";
-import { describeNodeError, nodeService } from "../../services";
+import { describeNodeError, nodeDetail, nodeService } from "../../services";
 import { AxiosError } from "axios";
 import { isFieldSelected } from "./utils";
 
@@ -28,7 +28,9 @@ export class StateResolver {
       } catch (e) {
         if (e instanceof AxiosError) {
           if (e.response?.data?.error === 400) {
-            throw new GraphQLError(e.response?.data?.detail);
+            throw new GraphQLError(
+              nodeDetail(e.response.data.detail, "The node refused the request")
+            );
           }
         }
 

@@ -1,8 +1,7 @@
-import { ErgoAddress } from "@fleet-sdk/core";
 import { MINER_FEE_ERGO_TREE } from "../consts";
 import { BoxEntity, InputEntity, TransactionEntity } from "../entities";
 import { getArgumentValue } from "../graphql/resolvers/utils";
-import { removeUndefined } from "../utils";
+import { addressToErgoTree, removeUndefined } from "../utils";
 import { BaseRepository, RepositoryDataContext } from "./base-repository";
 import { FindManyParams } from "./repository-interface";
 
@@ -33,14 +32,14 @@ export class TransactionRepository extends BaseRepository<TransactionEntity> {
   public override async find(options: TransactionFindOptions): Promise<TransactionEntity[]> {
     const { minHeight, maxHeight, address, addresses, transactionIds } = options;
     const ergoTrees = addresses
-      ? addresses.map((address) => ErgoAddress.fromBase58(address).ergoTree)
+      ? addresses.map((address) => addressToErgoTree(address))
       : [];
 
     return this.findBase(
       options,
       (filterQuery) => {
         if (address) {
-          ergoTrees.push(ErgoAddress.fromBase58(address).ergoTree);
+          ergoTrees.push(addressToErgoTree(address));
         }
         if (ergoTrees.length > 0) {
           const inputQuery = this.createInputQuery(maxHeight);
@@ -128,7 +127,7 @@ export class TransactionRepository extends BaseRepository<TransactionEntity> {
       .where(`${this.alias}.mainChain = true`)
       .setParameters(
         removeUndefined({
-          ergoTrees: [ErgoAddress.fromBase58(options.where.address).ergoTree]
+          ergoTrees: [addressToErgoTree(options.where.address)]
         })
       )
       .getRawOne();

@@ -1,7 +1,6 @@
-import { ErgoAddress } from "@fleet-sdk/core";
 import { isEmpty, unionBy } from "lodash";
 import { AssetEntity, BoxEntity, HeaderEntity, InputEntity, TokenEntity } from "../entities";
-import { removeUndefined } from "../utils";
+import { addressToErgoTree, removeUndefined } from "../utils";
 import { BaseRepository, RepositoryDataContext } from "./base-repository";
 import { FindManyParams } from "./repository-interface";
 import { isDefined } from "class-validator";
@@ -52,13 +51,13 @@ export class BoxRepository extends BaseRepository<BoxEntity> {
     }
 
     if (options.where?.address) {
-      ergoTrees.push(ErgoAddress.fromBase58(options.where.address).ergoTree);
+      ergoTrees.push(addressToErgoTree(options.where.address));
       delete options.where.address;
     }
 
     if (addresses) {
       for (const address of addresses) {
-        ergoTrees.push(ErgoAddress.fromBase58(address).ergoTree);
+        ergoTrees.push(addressToErgoTree(address));
       }
     }
 
@@ -170,7 +169,7 @@ export class BoxRepository extends BaseRepository<BoxEntity> {
       .setParameters(
         removeUndefined({
           ergoTrees: options.where.addresses.map(
-            (address) => ErgoAddress.fromBase58(address).ergoTree
+            (address) => addressToErgoTree(address)
           )
         })
       );
@@ -244,7 +243,7 @@ export class BoxRepository extends BaseRepository<BoxEntity> {
       .setParameters(
         removeUndefined({
           ergoTrees: options.where.addresses.map(
-            (address) => ErgoAddress.fromBase58(address).ergoTree
+            (address) => addressToErgoTree(address)
           )
         })
       )

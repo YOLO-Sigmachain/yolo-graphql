@@ -1,4 +1,3 @@
-import { ErgoAddress } from "@fleet-sdk/core";
 import { unionBy } from "lodash";
 import {
   TokenEntity,
@@ -8,6 +7,7 @@ import {
 } from "../entities";
 import { BaseRepository, RepositoryDataContext } from "./base-repository";
 import { FindManyParams } from "./repository-interface";
+import { addressToErgoTree } from "../utils";
 
 type UnconfirmedBoxFindOptions = FindManyParams<UnconfirmedBoxEntity> & {
   tokenId?: string;
@@ -32,13 +32,13 @@ export class UnconfirmedBoxRepository extends BaseRepository<UnconfirmedBoxEntit
     }
 
     if (options.where?.address) {
-      ergoTrees.push(ErgoAddress.fromBase58(options.where.address).ergoTree);
+      ergoTrees.push(addressToErgoTree(options.where.address));
       delete options.where.address;
     }
 
     if (addresses) {
       for (const address of addresses) {
-        ergoTrees.push(ErgoAddress.fromBase58(address).ergoTree);
+        ergoTrees.push(addressToErgoTree(address));
       }
     }
 
@@ -85,7 +85,7 @@ export class UnconfirmedBoxRepository extends BaseRepository<UnconfirmedBoxEntit
       .groupBy("box.address")
       .setParameters({
         ergoTrees: options.where.addresses.map(
-          (address) => ErgoAddress.fromBase58(address).ergoTree
+          (address) => addressToErgoTree(address)
         )
       });
 

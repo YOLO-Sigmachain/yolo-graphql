@@ -5,6 +5,7 @@ class BlockWatcher {
   private _repository!: HeaderRepository;
   private _callbacks!: ((height?: number) => void)[];
   private _lastBlockHeight!: number;
+  private _lastHeaderId?: string;
   private _timer!: NodeJS.Timeout;
 
   constructor() {
@@ -43,10 +44,11 @@ class BlockWatcher {
   }
 
   private _startBlockWatcher(repository: HeaderRepository) {
-    repository
-      .getMaxHeight()
-      .then((height) => {
-        if (!height || this._lastBlockHeight >= height) {
+    // the last header's id is read as well as the height: after a reorganisation the tip
+    // can be another block at the same height, or a lower one
+    Promise.all([repository.getMaxHeight(), repository.getLastHeaderId()])
+      .then(([height, headerId]) => {
+        if (!height || (height === this._lastBlockHeight && headerId === this._lastHeaderId)) {
           return;
         }
 
@@ -55,6 +57,7 @@ class BlockWatcher {
         }
 
         this._lastBlockHeight = height;
+        this._lastHeaderId = headerId;
         this._notify(height);
       })
       .catch((e) => {
