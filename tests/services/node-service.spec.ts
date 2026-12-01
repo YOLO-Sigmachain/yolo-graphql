@@ -19,6 +19,34 @@ describe('NodeService', () => {
   });
 
   /**
+   * @description Load the service with a missing or unprefixed node address
+   * @expected Should load without an error, and checkUrl should throw
+   */
+  it('Should load with a bad address and fail the URL check', async() => {
+    const { ERGO_NODE_ADDRESS, ERGO_NODE_HOST } = process.env;
+    try {
+      for (const name of ['ERGO_NODE_HOST', 'ERGO_NODE_ADDRESS']) {
+        delete process.env[name];
+      }
+      jest.resetModules();
+      const missing = await import('../../src/services/node-service');
+      expect(() => missing.nodeService.checkUrl()).toThrowError('ERGO_NODE_ADDRESS is undefined.');
+
+      process.env.ERGO_NODE_ADDRESS = 'node.example.com:9053';
+      jest.resetModules();
+      const unprefixed = await import('../../src/services/node-service');
+      expect(() => unprefixed.nodeService.checkUrl()).toThrowError(
+        'ERGO_NODE_ADDRESS should be http:// or https:// prefixed.'
+      );
+    } finally {
+      process.env.ERGO_NODE_ADDRESS = ERGO_NODE_ADDRESS;
+      if (ERGO_NODE_HOST !== undefined) {
+        process.env.ERGO_NODE_HOST = ERGO_NODE_HOST;
+      }
+    }
+  });
+
+  /**
    * @description Run getNodeInfo to feth the info from the node
    * @expected Should return nodeInfo
    */

@@ -8,11 +8,13 @@ const HTTP_PREFIX_PATTERN = /^http(s?):\/\//;
 class NodeService {
   private _baseUrl: string;
 
+  // The address is not checked here: this runs while the module loads, where a throw would
+  // end the process with a stack trace. Start-up calls checkUrl before the server listens.
   constructor() {
     this._baseUrl = process.env.ERGO_NODE_HOST || process.env.ERGO_NODE_ADDRESS;
-    this.checkUrl();
   }
 
+  /** Throws when the node address is missing or not an http(s) URL. */
   public checkUrl(): void {
     if (!this._baseUrl) {
       throw Error("ERGO_NODE_ADDRESS is undefined.");
