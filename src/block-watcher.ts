@@ -58,7 +58,7 @@ class BlockWatcher {
         this._notify(height);
       })
       .catch((e) => {
-        this._notify();
+        // a failed read is not a new block: nothing is notified, the next tick reads again
         console.error(`Block watcher: ${errorText(e)}`);
       });
   }
