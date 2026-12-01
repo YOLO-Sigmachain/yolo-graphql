@@ -19,6 +19,8 @@ declare global {
       MAX_QUERY_DEPTH?: string;
       MAX_ROOT_FIELDS?: string;
       MAX_FIELDS?: string;
+      MAX_NODES?: string;
+      MAX_QUERY_LENGTH?: string;
       MAX_SKIP?: string;
 
       PORT?: string;

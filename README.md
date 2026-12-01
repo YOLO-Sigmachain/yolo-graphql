@@ -6,7 +6,7 @@ This is the YOLO SigmaChain fork of [ergo-graphql](https://github.com/nautls/erg
 - **What changes:**
   - Genesis boxes and their assets, which have no header or transaction row in the explorer database, are kept in query results and balances, and a box's `transaction` field can be null.
   - The HTTP port and host are settings (`PORT`, `HOST`), with 3000 and all interfaces as the defaults.
-  - Request limits: at most 8 top-level fields and 300 fields in all per operation (`MAX_ROOT_FIELDS`, `MAX_FIELDS`), `skip` at most 100000 (`MAX_SKIP`), at most 20 header ids per query, a 1 MB request body, no batched requests and no stored (persisted) queries. A request waits at most 10 s for a database connection and a node request at most 10 s.
+  - Request limits: at most 8 top-level fields and 300 fields in all per operation (`MAX_ROOT_FIELDS`, `MAX_FIELDS`), a query text of at most 16384 characters and 1000 syntax nodes (`MAX_QUERY_LENGTH`, `MAX_NODES`), introspection lists (`fields`, `interfaces`, `possibleTypes`, `inputFields`) nested at most two deep, `skip` at most 100000 (`MAX_SKIP`), at most 20 header ids per query, a 1 MB request body, no batched requests and no stored (persisted) queries. A request waits at most 10 s for a database connection and a node request at most 10 s.
   - Redis is optional: while it is away, requests are answered from the database without the cache.
   - Error answers carry no internals: unexpected errors are answered with a generic message and logged in one line on the server.
   - Start-up failures log one line and exit with a non-zero status.
@@ -57,6 +57,8 @@ HOST =                    # optional: http listen host, default: all interfaces
 MAX_ROOT_FIELDS = 8       # optional: maximum top-level fields in one operation, aliases counted
 MAX_FIELDS = 300          # optional: maximum fields in one operation, fragments expanded
 MAX_SKIP = 100000         # optional: maximum value of the skip argument
+MAX_NODES = 1000          # optional: maximum syntax nodes in one query document (fields, arguments, values, directives, ...)
+MAX_QUERY_LENGTH = 16384  # optional: maximum length of the query text, in characters
 ```
 
 ### Compile and run for development

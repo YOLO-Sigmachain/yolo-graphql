@@ -12,14 +12,16 @@ import { blockWatcher } from "./block-watcher";
 import { flushCache, OptionalRedisCache, redisClient } from "./caching";
 import {
   DEFAULT_MAX_FIELDS,
+  DEFAULT_MAX_NODES,
   DEFAULT_MAX_QUERY_DEPTH,
+  DEFAULT_MAX_QUERY_LENGTH,
   DEFAULT_MAX_ROOT_FIELDS,
   MAX_CACHE_AGE
 } from "./consts";
 import { DatabaseContext } from "./context/database-context";
 import { initializeDataSource } from "./data-source";
 import { formatError } from "./graphql/format-error";
-import { queryLimits } from "./graphql/query-limits";
+import { queryLengthLimit, queryLimits } from "./graphql/query-limits";
 import { generateSchema } from "./graphql/schema";
 import { LimitedApolloServer } from "./limited-server";
 import { nodeService } from "./services";
@@ -50,6 +52,7 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
     context: { repository: dataContext },
     formatError,
     plugins: [
+      queryLengthLimit(positiveIntSetting("MAX_QUERY_LENGTH", DEFAULT_MAX_QUERY_LENGTH)),
       ApolloServerPluginCacheControl({
         defaultMaxAge: MAX_CACHE_AGE,
         calculateHttpHeaders: true
@@ -62,7 +65,8 @@ async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) 
     validationRules: [
       queryLimits(
         positiveIntSetting("MAX_ROOT_FIELDS", DEFAULT_MAX_ROOT_FIELDS),
-        positiveIntSetting("MAX_FIELDS", DEFAULT_MAX_FIELDS)
+        positiveIntSetting("MAX_FIELDS", DEFAULT_MAX_FIELDS),
+        positiveIntSetting("MAX_NODES", DEFAULT_MAX_NODES)
       ),
       depthLimit(
         MAX_QUERY_DEPTH ? parseInt(MAX_QUERY_DEPTH, 10) : DEFAULT_MAX_QUERY_DEPTH,

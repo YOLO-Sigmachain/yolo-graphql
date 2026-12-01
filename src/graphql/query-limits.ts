@@ -1,4 +1,4 @@
-import { HttpQueryError } from "apollo-server-core";
+import { HttpQueryError, PluginDefinition } from "apollo-server-core";
 import {
   BREAK,
   DocumentNode,
@@ -8,9 +8,16 @@ import {
   ValidationRule,
   visit
 } from "graphql";
+import { DEFAULT_MAX_NODES } from "../consts";
 
 /** Selection sets and fragment spreads nested deeper than this count as too large. */
 const MAX_NESTING = 64;
+
+/** Introspection fields that answer with a list of types or fields. */
+const INTROSPECTION_LISTS = new Set(["fields", "interfaces", "possibleTypes", "inputFields"]);
+
+/** Introspection lists nested this deep along one path are refused. */
+export const MAX_INTROSPECTION_LISTS_DEPTH = 3;
 
 /**
  * Counts the fields an operation selects. `root` counts the top-level fields (aliases count
@@ -122,6 +129,124 @@ export class FieldCounter {
   }
 }
 
+/**
+ * How deep the introspection lists `fields`, `interfaces`, `possibleTypes` and `inputFields`
+ * are nested inside a selection set, following fragment spreads, counted up to
+ * MAX_INTROSPECTION_LISTS_DEPTH. Aliases do not hide a field.
+ *
+ * Each fragment is measured once and the result reused, so the work is linear in the size of
+ * the document however the spreads are nested. A fragment spread within itself adds nothing
+ * (such a document fails validation anyway), and nesting deeper than MAX_NESTING counts as
+ * too deep.
+ */
+export class IntrospectionDepth {
+  private readonly _fragments = new Map<string, FragmentDefinitionNode>();
+  private readonly _known = new Map<string, number>();
+  private readonly _visiting = new Set<string>();
+
+  constructor(document: DocumentNode) {
+    for (const definition of document.definitions) {
+      if (definition.kind === Kind.FRAGMENT_DEFINITION) {
+        this._fragments.set(definition.name.value, definition);
+      }
+    }
+  }
+
+  public lists(selectionSet: SelectionSetNode | undefined, depth = 0): number {
+    if (!selectionSet) {
+      return 0;
+    }
+
+    if (depth > MAX_NESTING) {
+      return MAX_INTROSPECTION_LISTS_DEPTH;
+    }
+
+    let deepest = 0;
+    for (const selection of selectionSet.selections) {
+      let lists: number;
+      if (selection.kind === Kind.FIELD) {
+        lists =
+          (INTROSPECTION_LISTS.has(selection.name.value) ? 1 : 0) +
+          this.lists(selection.selectionSet, depth + 1);
+      } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+        lists = this.lists(selection.selectionSet, depth + 1);
+      } else {
+        lists = this._fragment(selection.name.value, depth + 1);
+      }
+
+      if (lists >= MAX_INTROSPECTION_LISTS_DEPTH) {
+        return MAX_INTROSPECTION_LISTS_DEPTH;
+      }
+
+      deepest = Math.max(deepest, lists);
+    }
+
+    return deepest;
+  }
+
+  private _fragment(name: string, depth: number): number {
+    const known = this._known.get(name);
+    if (known !== undefined) {
+      return known;
+    }
+
+    const fragment = this._fragments.get(name);
+    if (!fragment || this._visiting.has(name)) {
+      return 0;
+    }
+
+    this._visiting.add(name);
+    const result = this.lists(fragment.selectionSet, depth);
+    this._visiting.delete(name);
+    this._known.set(name, result);
+    return result;
+  }
+}
+
+/**
+ * Whether an introspection selection nests `fields`, `interfaces`, `possibleTypes` or
+ * `inputFields` MAX_INTROSPECTION_LISTS_DEPTH or more deep along one path inside `__schema` or
+ * `__type`. The answer to such a query grows by a factor with every level: a few hundred
+ * bytes of query can ask for gigabytes. This is the check graphql-js makes from version 16.9
+ * (MaxIntrospectionDepthRule); the standard introspection query nests these lists once.
+ */
+export function introspectionTooDeep(document: DocumentNode): boolean {
+  const depth = new IntrospectionDepth(document);
+  let tooDeep = false;
+  visit(document, {
+    Field(node) {
+      if (node.name.value !== "__schema" && node.name.value !== "__type") {
+        return undefined;
+      }
+
+      if (depth.lists(node.selectionSet) >= MAX_INTROSPECTION_LISTS_DEPTH) {
+        tooDeep = true;
+        return BREAK;
+      }
+
+      return undefined;
+    }
+  });
+
+  return tooDeep;
+}
+
+/**
+ * Counts every syntax node in the document: fields, names, arguments, values, directives,
+ * variables and so on. Stops one past `cap`, so a huge document is not walked to its end.
+ */
+export function countDocumentNodes(document: DocumentNode, cap: number): number {
+  let count = 0;
+  visit(document, {
+    enter() {
+      count += 1;
+      return count > cap ? BREAK : undefined;
+    }
+  });
+
+  return count;
+}
+
 /** Counts every field written in the document, without expanding fragments; stops at `cap`. */
 export function countDocumentFields(document: DocumentNode, cap: number): number {
   let count = 0;
@@ -136,16 +261,22 @@ export function countDocumentFields(document: DocumentNode, cap: number): number
 }
 
 /**
- * Why the document breaks the limits, or undefined when it keeps them: more than
- * `maxRootFields` top-level fields in an operation, more than `maxTotalFields` fields in an
- * operation with fragments expanded, or more than `maxTotalFields` fields written in the
- * whole document. Fragment cycles and unknown fragments are reported too.
+ * Why the document breaks the limits, or undefined when it keeps them: more than `maxNodes`
+ * syntax nodes in the whole document, more than `maxRootFields` top-level fields in an
+ * operation, more than `maxTotalFields` fields in an operation with fragments expanded, more
+ * than `maxTotalFields` fields written in the whole document, or introspection lists nested
+ * too deeply. Fragment cycles and unknown fragments are reported too.
  */
 export function checkQueryLimits(
   document: DocumentNode,
   maxRootFields: number,
-  maxTotalFields: number
+  maxTotalFields: number,
+  maxNodes = DEFAULT_MAX_NODES
 ): string | undefined {
+  if (countDocumentNodes(document, maxNodes) > maxNodes) {
+    return `The document has more than ${maxNodes} syntax nodes.`;
+  }
+
   const cap = Math.max(maxRootFields, maxTotalFields) + 1;
   if (countDocumentFields(document, cap) > maxTotalFields) {
     return `The document selects more than ${maxTotalFields} fields.`;
@@ -170,30 +301,75 @@ export function checkQueryLimits(
     }
   }
 
+  if (introspectionTooDeep(document)) {
+    return "Maximum introspection depth exceeded";
+  }
+
   return undefined;
+}
+
+function refusal(message: string): HttpQueryError {
+  return new HttpQueryError(
+    400,
+    JSON.stringify({
+      errors: [{ message, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
+    }),
+    true,
+    { "Content-Type": "application/json" }
+  );
 }
 
 /**
  * A validation rule enforcing checkQueryLimits. A document that breaks the limits stops
- * validation at once with a 400 answer, before any rule visits the document: graphql-js's
- * overlapping-fields check can take seconds on a large document, and graphql-depth-limit,
- * which does its work when it is created, on nested fragment spreads. List it before
- * graphql-depth-limit.
+ * validation at once with a 400 answer, before any rule visits the document. List it before
+ * graphql-depth-limit, which does its work when it is created.
+ *
+ * What each limit is for:
+ * - The node limit. graphql-js 15 does not limit the number of validation errors, and every
+ *   error costs a pass over the query text. A document that selects a few fields can still
+ *   hold thousands of directives, list values, arguments, variables or operations, each of
+ *   them an error; the field limits do not see those, the node limit counts them all.
+ * - The field limits bound the work of execution, the number of field pairs graphql-js's
+ *   overlapping-fields check compares, and graphql-depth-limit's work on nested fragment
+ *   spreads.
+ * - The introspection limit bounds the size of the answer to an introspection query, which
+ *   neither the field limits nor graphql-depth-limit (it skips introspection fields) do.
  */
-export function queryLimits(maxRootFields: number, maxTotalFields: number): ValidationRule {
+export function queryLimits(
+  maxRootFields: number,
+  maxTotalFields: number,
+  maxNodes = DEFAULT_MAX_NODES
+): ValidationRule {
   return (context) => {
-    const problem = checkQueryLimits(context.getDocument(), maxRootFields, maxTotalFields);
+    const problem = checkQueryLimits(
+      context.getDocument(),
+      maxRootFields,
+      maxTotalFields,
+      maxNodes
+    );
     if (problem) {
-      throw new HttpQueryError(
-        400,
-        JSON.stringify({
-          errors: [{ message: problem, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
-        }),
-        true,
-        { "Content-Type": "application/json" }
-      );
+      throw refusal(problem);
     }
 
     return {};
+  };
+}
+
+/**
+ * A server plugin refusing, with the same 400 answer, a query text longer than `maxLength`
+ * characters before it is parsed: parsing and the node count above still read the whole
+ * text, and the request body may be up to 1 MB.
+ */
+export function queryLengthLimit(maxLength: number): PluginDefinition {
+  return {
+    async requestDidStart() {
+      return {
+        async didResolveSource({ source }) {
+          if (source.length > maxLength) {
+            throw refusal(`The query is longer than ${maxLength} characters.`);
+          }
+        }
+      };
+    }
   };
 }

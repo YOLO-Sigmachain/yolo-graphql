@@ -1,9 +1,19 @@
 import { HttpQueryError } from "apollo-server-core";
-import { buildSchema, Kind, OperationDefinitionNode, parse, specifiedRules, validate } from "graphql";
+import {
+  buildSchema,
+  getIntrospectionQuery,
+  Kind,
+  OperationDefinitionNode,
+  parse,
+  specifiedRules,
+  validate
+} from "graphql";
 import {
   checkQueryLimits,
   countDocumentFields,
+  countDocumentNodes,
   FieldCounter,
+  introspectionTooDeep,
   queryLimits
 } from "../src/graphql/query-limits";
 
@@ -27,6 +37,34 @@ function aliases(n: number, selection = "{ balance { nanoErgs } }") {
   return Array.from({ length: n }, (_, i) => `a${i}: addresses(addresses: ["x"]) ${selection}`).join(
     " "
   );
+}
+
+// introspection lists nested `levels` deep: possibleTypes { interfaces { possibleTypes { ...
+function nestedLists(levels: number) {
+  let selection = "name";
+  for (let i = levels - 1; i >= 0; i--) {
+    selection = `${i % 2 === 0 ? "possibleTypes" : "interfaces"} { name ${selection} }`;
+  }
+
+  return `{ __type(name: "IBox") { ${selection} } }`;
+}
+
+// a field with a list argument of `values` integers: 8 syntax nodes plus one for each value
+function listOf(values: number) {
+  return `{ a(x: [${"1,".repeat(values)}]) }`;
+}
+
+function refusalOf(run: () => unknown) {
+  let thrown: unknown;
+  try {
+    run();
+  } catch (e) {
+    thrown = e;
+  }
+
+  expect(thrown).toBeInstanceOf(HttpQueryError);
+  const error = thrown as HttpQueryError;
+  return { status: error.statusCode, body: JSON.parse(error.message) };
 }
 
 // fleet-sdk's confirmed transactions query, the largest document the web wallet sends
@@ -112,6 +150,143 @@ describe("countDocumentFields", () => {
   });
 });
 
+describe("countDocumentNodes", () => {
+  it("counts every syntax node, not only fields", () => {
+    // document, operation, selection set, field, name
+    expect(countDocumentNodes(parse("{ a }"), CAP)).toBe(5);
+    expect(countDocumentNodes(parse(listOf(10)), CAP)).toBe(18);
+    // each directive: directive, name, argument, name, value
+    expect(countDocumentNodes(parse("{ a @skip(if: false) @skip(if: false) }"), CAP)).toBe(15);
+  });
+
+  it("stops one past the cap instead of walking a large document", () => {
+    const document = parse(listOf(200000));
+    expect(countDocumentNodes(document, CAP * 10)).toBe(200008);
+    expect(countDocumentNodes(document, 1000)).toBe(1001);
+  });
+});
+
+describe("introspectionTooDeep", () => {
+  const tooDeep = (query: string) => introspectionTooDeep(parse(query));
+
+  it("refuses lists nested three deep and allows two", () => {
+    expect(tooDeep(nestedLists(2))).toBe(false);
+    expect(tooDeep(nestedLists(3))).toBe(true);
+    expect(tooDeep(nestedLists(40))).toBe(true);
+  });
+
+  it("counts fields, interfaces, possibleTypes and inputFields, with other fields between", () => {
+    expect(
+      tooDeep(`{ __schema { types {
+        fields { type { inputFields { type { interfaces { name } } } } }
+      } } }`)
+    ).toBe(true);
+    expect(
+      tooDeep(`{ __schema { types {
+        fields { type { ofType { ofType { inputFields { name } } } } }
+      } } }`)
+    ).toBe(false);
+  });
+
+  it("does not count lists side by side", () => {
+    expect(
+      tooDeep(`{ __type(name: "X") {
+        fields { name } interfaces { name } possibleTypes { name } inputFields { name }
+        ofType { fields { name } interfaces { name } }
+      } }`)
+    ).toBe(false);
+  });
+
+  it("is not misled by aliases", () => {
+    expect(
+      tooDeep(`{ t: __type(name: "X") {
+        a: fields { type { b: interfaces { c: possibleTypes { name } } } }
+      } }`)
+    ).toBe(true);
+  });
+
+  it("follows fragment spreads and inline fragments", () => {
+    expect(
+      tooDeep(`
+        { __type(name: "X") { ...A } }
+        fragment A on __Type { fields { type { ...B } } }
+        fragment B on __Type { ... on __Type { interfaces { ...C } } }
+        fragment C on __Type { possibleTypes { name } }`)
+    ).toBe(true);
+    expect(
+      tooDeep(`
+        { __type(name: "X") { ...A ...C } }
+        fragment A on __Type { fields { type { ...C } } }
+        fragment C on __Type { possibleTypes { name } }`)
+    ).toBe(false);
+  });
+
+  it("finds introspection inside fragments, used or not", () => {
+    const lists = "fragment T on __Type { fields { type { fields { type { fields { name } } } } } }";
+    const used = `{ ...S } fragment S on Query { __schema { types { ...T } } } ${lists}`;
+    const unused = `{ a } fragment Unused on Query { x: __type(name: "X") { ...T } } ${lists}`;
+    expect(tooDeep(used)).toBe(true);
+    expect(tooDeep(unused)).toBe(true);
+  });
+
+  it("ignores the same field names outside introspection", () => {
+    expect(
+      tooDeep("{ a { fields { interfaces { possibleTypes { inputFields { name } } } } } }")
+    ).toBe(false);
+  });
+
+  it("allows the standard introspection query with every option", () => {
+    expect(tooDeep(getIntrospectionQuery())).toBe(false);
+    expect(
+      tooDeep(
+        getIntrospectionQuery({
+          descriptions: true,
+          specifiedByUrl: true,
+          directiveIsRepeatable: true,
+          schemaDescription: true,
+          inputValueDeprecation: true
+        })
+      )
+    ).toBe(false);
+  });
+
+  it("measures a fragment once however often it is spread", () => {
+    // 60 levels of two spreads each: 2^60 paths when every path is walked
+    const levels = 60;
+    const parts = ["{ __schema { types { ...F0 } } }"];
+    for (let i = 0; i < levels; i++) {
+      parts.push(`fragment F${i} on __Type { ...F${i + 1} ...F${i + 1} }`);
+    }
+
+    const shallow = [...parts, `fragment F${levels} on __Type { fields { name } }`];
+    const deep = [
+      ...parts,
+      `fragment F${levels} on __Type { fields { type { ...L } } }`,
+      "fragment L on __Type { fields { type { fields { name } } } }"
+    ];
+
+    const started = Date.now();
+    expect(tooDeep(shallow.join("\n"))).toBe(false);
+    expect(tooDeep(deep.join("\n"))).toBe(true);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("counts nesting deeper than 64 levels as too deep", () => {
+    const nested = (levels: number) =>
+      `{ __type(name: "X") { ${"ofType { ".repeat(levels)}name${" }".repeat(levels)} } }`;
+    expect(tooDeep(nested(60))).toBe(false);
+    expect(tooDeep(nested(70))).toBe(true);
+  });
+
+  it("ends on a fragment cycle", () => {
+    expect(
+      tooDeep(`{ __type(name: "X") { ...A } }
+        fragment A on __Type { fields { type { ...B } } }
+        fragment B on __Type { ofType { ...A } }`)
+    ).toBe(false);
+  });
+});
+
 describe("checkQueryLimits", () => {
   it("allows exactly the top-level limit and refuses one more", () => {
     expect(checkQueryLimits(parse(`{ ${aliases(8)} }`), 8, 300)).toBeUndefined();
@@ -147,6 +322,44 @@ describe("checkQueryLimits", () => {
   it("allows the web wallet's largest query", () => {
     expect(checkQueryLimits(parse(WALLET_CONF_TX_QUERY), 8, 300)).toBeUndefined();
   });
+
+  it("allows exactly the node limit and refuses one more", () => {
+    expect(countDocumentNodes(parse(listOf(992)), CAP)).toBe(1000);
+    expect(checkQueryLimits(parse(listOf(992)), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(parse(listOf(993)), 8, 300)).toBe(
+      "The document has more than 1000 syntax nodes."
+    );
+
+    expect(checkQueryLimits(parse(listOf(12)), 8, 300, 20)).toBeUndefined();
+    expect(checkQueryLimits(parse(listOf(13)), 8, 300, 20)).toBe(
+      "The document has more than 20 syntax nodes."
+    );
+  });
+
+  it("refuses documents of few fields and many other nodes", () => {
+    const refused = "The document has more than 1000 syntax nodes.";
+    const floods = [
+      `{ __typename ${"@skip(if:false)".repeat(66000)} }`,
+      `{ boxes(boxIds:[${"1,".repeat(125000)}]){boxId} }`,
+      `{ info(${Array.from({ length: 50000 }, (_, i) => `a${i}:1`).join(" ")}){version} }`,
+      `query(${Array.from({ length: 50000 }, (_, i) => `$v${i}:Int`).join(" ")}){ __typename }`,
+      "query a{...F} ".repeat(18000) + "fragment F on Query{__typename}"
+    ];
+
+    for (const flood of floods) {
+      const document = parse(flood);
+      expect(countDocumentFields(document, 301)).toBeLessThan(10);
+      expect(checkQueryLimits(document, 8, 300)).toBe(refused);
+    }
+  });
+
+  it("refuses deeply nested introspection lists, allows the standard introspection query", () => {
+    expect(checkQueryLimits(parse(nestedLists(40)), 8, 300)).toBe(
+      "Maximum introspection depth exceeded"
+    );
+    expect(checkQueryLimits(parse(nestedLists(2)), 8, 300)).toBeUndefined();
+    expect(checkQueryLimits(parse(getIntrospectionQuery()), 8, 300)).toBeUndefined();
+  });
 });
 
 describe("queryLimits", () => {
@@ -177,5 +390,48 @@ describe("queryLimits", () => {
         }
       ]
     });
+  });
+
+  it("stops validation with a 400 answer on a flood of nodes, before the other rules run", () => {
+    // 20000 errors for the other rules, each of which reads the whole document again
+    const document = parse(`{ a ${"@skip(if:false)".repeat(20000)} }`);
+    const started = Date.now();
+    const refusal = refusalOf(() =>
+      validate(schema, document, [...specifiedRules, queryLimits(2, 5)])
+    );
+
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(refusal).toEqual({
+      status: 400,
+      body: {
+        errors: [
+          {
+            message: "The document has more than 1000 syntax nodes.",
+            extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+          }
+        ]
+      }
+    });
+
+    const rules = [...specifiedRules, queryLimits(2, 5, 20)];
+    expect(refusalOf(() => validate(schema, parse(listOf(13)), rules)).body.errors[0].message).toBe(
+      "The document has more than 20 syntax nodes."
+    );
+  });
+
+  it("stops validation with a 400 answer on deeply nested introspection lists", () => {
+    const rules = [...specifiedRules, queryLimits(2, 300)];
+    expect(refusalOf(() => validate(schema, parse(nestedLists(40)), rules))).toEqual({
+      status: 400,
+      body: {
+        errors: [
+          {
+            message: "Maximum introspection depth exceeded",
+            extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+          }
+        ]
+      }
+    });
+    expect(validate(schema, parse(getIntrospectionQuery()), rules)).toEqual([]);
   });
 });
