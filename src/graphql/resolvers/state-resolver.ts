@@ -1,4 +1,4 @@
-import { Resolver, FieldResolver, Ctx, Query, Info } from "type-graphql";
+import { Resolver, FieldResolver, Ctx, Query, Info, Root } from "type-graphql";
 import { GraphQLError, GraphQLResolveInfo } from "graphql";
 import { State } from "../objects";
 import { GraphQLContext } from "../context-type";
@@ -37,6 +37,19 @@ export class StateResolver {
       }
     }
     return stateObject;
+  }
+
+  // The node's fields are resolved asynchronously like the others: a field that fails
+  // synchronously (the node reports no difficulty before the first block) would stop
+  // graphql-js from handling its siblings' failures and leave them unhandled.
+  @FieldResolver()
+  async network(@Root() state: State) {
+    return state.network;
+  }
+
+  @FieldResolver()
+  async difficulty(@Root() state: State) {
+    return state.difficulty;
   }
 
   @FieldResolver()

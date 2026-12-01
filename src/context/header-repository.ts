@@ -40,14 +40,15 @@ export class HeaderRepository extends BaseRepository<HeaderEntity> {
     return height;
   }
 
-  public async getLastHeaderId(): Promise<number | undefined> {
-    const { headerId } = await this.repository
+  public async getLastHeaderId(): Promise<string | undefined> {
+    // no row while the chain has no blocks
+    const row = await this.repository
       .createQueryBuilder("header")
       .select("id", "headerId")
       .orderBy("height", "DESC")
       .limit(1)
       .getRawOne();
 
-    return headerId;
+    return row?.headerId;
   }
 }
