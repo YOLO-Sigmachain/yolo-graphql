@@ -1,7 +1,6 @@
 import "dotenv/config";
 import "reflect-metadata";
 
-import { ApolloServer } from "apollo-server";
 import {
   ApolloServerPluginCacheControl,
   ApolloServerPluginLandingPageGraphQLPlayground
@@ -16,7 +15,9 @@ import { DatabaseContext } from "./context/database-context";
 import { initializeDataSource } from "./data-source";
 import { formatError } from "./graphql/format-error";
 import { generateSchema } from "./graphql/schema";
+import { LimitedApolloServer } from "./limited-server";
 import { nodeService } from "./services";
+import { errorText } from "./utils";
 
 const { TS_NODE_DEV, MAX_QUERY_DEPTH, PORT, HOST } = process.env;
 
@@ -27,10 +28,13 @@ const { TS_NODE_DEV, MAX_QUERY_DEPTH, PORT, HOST } = process.env;
   nodeService.checkUrl();
   startBlockWatcher(dataContext);
   await startServer(schema, dataContext);
-})();
+})().catch((e) => {
+  console.error(`Start-up failed: ${errorText(e)}`);
+  process.exit(1);
+});
 
 async function startServer(schema: GraphQLSchema, dataContext: DatabaseContext) {
-  const server = new ApolloServer({
+  const server = new LimitedApolloServer({
     csrfPrevention: true,
     persistedQueries: false,
     cache: "bounded",
